@@ -208,6 +208,52 @@ class ZSPInputController: IMKInputController {
         }
     }
 
+    // MARK: input menu (the menu-bar icon's menu)
+
+    override func menu() -> NSMenu! {
+        let menu = NSMenu()
+        let header = NSMenuItem(title: "鍵位方案", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+        let current = take(zsp_current_scheme()) ?? ""
+        for line in (take(zsp_schemes()) ?? "").split(separator: "\n") {
+            let parts = line.split(separator: "\t", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { continue }
+            // 大千式's digit keys collide with digit candidate selection for now
+            let title = parts[0] == "daqian" ? "大千式（實驗）" : parts[1]
+            let item = NSMenuItem(title: title, action: #selector(pickScheme(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = parts[0]
+            item.state = parts[0] == current ? .on : .off
+            item.indentationLevel = 1
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let open = NSMenuItem(title: "打開資料夾", action: #selector(openDataFolder(_:)), keyEquivalent: "")
+        open.target = self
+        menu.addItem(open)
+        return menu
+    }
+
+    /// IMK calls menu actions with a dictionary holding the menu item, not the item itself.
+    private func menuItem(_ sender: Any?) -> NSMenuItem? {
+        if let item = sender as? NSMenuItem { return item }
+        return (sender as? [AnyHashable: Any])?[kIMKCommandMenuItemName] as? NSMenuItem
+    }
+
+    @objc func pickScheme(_ sender: Any?) {
+        guard let id = menuItem(sender)?.representedObject as? String else { return }
+        if composing, let client = self.client() { commit(client) }
+        zsp_session_cancel(session)
+        if zsp_set_scheme(id) == 0 { NSSound.beep() }
+    }
+
+    @objc func openDataFolder(_ sender: Any?) {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ZhuyinShuangpin")
+        NSWorkspace.shared.open(dir)
+    }
+
     override func candidates(_ sender: Any!) -> [Any]! {
         candidates
     }

@@ -8,3 +8,4 @@ crate-type = ["staticlib"]
 
 [dependencies]
 zsp-core = { path = "../zsp-core" }
+serde_json = "1"

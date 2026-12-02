@@ -11,6 +11,36 @@ use zsp_core::{Bigram, Dictionary, Engine, Scheme, SchemeConfig, Session, UserDi
 struct Global {
     engine: Engine,
     user_path: PathBuf,
+    dir: PathBuf,
+    /// preset id, or "custom" for the data dir's scheme.json
+    scheme_id: String,
+}
+
+const CUSTOM: &str = "custom";
+
+/// The scheme chosen in settings.json ({"scheme": "<id>"}), if any.
+fn settings_scheme(text: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    v.get("scheme")?.as_str().map(String::from)
+}
+
+/// Scheme config for `id` (a preset id or "custom").
+fn scheme_config(dir: &std::path::Path, id: &str) -> Result<SchemeConfig, String> {
+    if id == CUSTOM {
+        let t = std::fs::read_to_string(dir.join("scheme.json")).map_err(|e| format!("scheme.json: {e}"))?;
+        return SchemeConfig::from_json(&t).map_err(|e| e.to_string());
+    }
+    zsp_core::preset(id).ok_or_else(|| format!("沒有鍵位方案 {id}"))
+}
+
+/// Which scheme to start with: settings.json, else scheme.json if present, else 自然碼.
+fn initial_scheme_id(dir: &std::path::Path) -> String {
+    if let Some(id) = std::fs::read_to_string(dir.join("settings.json")).ok().and_then(|t| settings_scheme(&t)) {
+        if id == CUSTOM || zsp_core::preset(&id).is_some() {
+            return id;
+        }
+    }
+    if dir.join("scheme.json").exists() { CUSTOM.into() } else { "ziranma".into() }
 }
 
 static GLOBAL: OnceLock<Mutex<Global>> = OnceLock::new();
@@ -27,11 +57,8 @@ fn out(s: String) -> *mut c_char {
 
 fn load(dir: &PathBuf) -> Result<Global, String> {
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
-    let cfg = match read("scheme.json") {
-        Some(t) => SchemeConfig::from_json(&t).map_err(|e| e.to_string())?,
-        None => zsp_core::preset("ziranma").ok_or("missing preset")?,
-    };
-    let (scheme, _) = Scheme::compile(&cfg);
+    let scheme_id = initial_scheme_id(dir);
+    let (scheme, _) = Scheme::compile(&scheme_config(dir, &scheme_id)?);
     let dict = Dictionary::from_tsv(&read("dict.tsv").unwrap_or_else(|| zsp_core::SAMPLE_DICT_TSV.to_string()))?;
     let user_path = dir.join("user.json");
     let user = read("user.json").map(|t| UserDict::from_json(&t)).transpose().map_err(|e| e.to_string())?;
@@ -39,7 +66,7 @@ fn load(dir: &PathBuf) -> Result<Global, String> {
     if let Some(t) = read("static_lm.arpa") {
         engine = engine.with_lm(Bigram::from_arpa(&t)?);
     }
-    Ok(Global { engine, user_path })
+    Ok(Global { engine, user_path, dir: dir.clone(), scheme_id })
 }
 
 /// Load data from `data_dir` (dict.tsv, static_lm.arpa, scheme.json, user.json; all optional).
@@ -63,6 +90,57 @@ pub unsafe extern "C" fn zsp_init(data_dir: *const c_char) -> i32 {
             -1
         }
     }
+}
+
+/// Switch the key scheme (preset id or "custom") and remember it in settings.json.
+/// Returns 1 on success. Sessions should be cancelled afterwards.
+///
+/// # Safety
+/// `id` must be a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_set_scheme(id: *const c_char) -> i32 {
+    if id.is_null() {
+        return 0;
+    }
+    let Ok(id) = CStr::from_ptr(id).to_str() else { return 0 };
+    with(|g| match scheme_config(&g.dir, id) {
+        Ok(cfg) => {
+            g.engine.scheme = Scheme::compile(&cfg).0;
+            g.scheme_id = id.to_string();
+            let json = serde_json::json!({ "scheme": id }).to_string();
+            if let Err(e) = std::fs::write(g.dir.join("settings.json"), json) {
+                eprintln!("zsp: settings.json: {e}");
+            }
+            1
+        }
+        Err(e) => {
+            eprintln!("zsp_set_scheme: {e}");
+            0
+        }
+    })
+    .unwrap_or(0)
+}
+
+/// Id of the active scheme.
+#[no_mangle]
+pub extern "C" fn zsp_current_scheme() -> *mut c_char {
+    with(|g| out(g.scheme_id.clone())).unwrap_or(std::ptr::null_mut())
+}
+
+/// Available schemes, one "id\tname" per line; "custom" only if scheme.json exists.
+#[no_mangle]
+pub extern "C" fn zsp_schemes() -> *mut c_char {
+    with(|g| {
+        let mut lines: Vec<String> = zsp_core::PRESETS
+            .iter()
+            .filter_map(|(id, _)| zsp_core::preset(id).map(|c| format!("{id}\t{}", c.name)))
+            .collect();
+        if g.dir.join("scheme.json").exists() {
+            lines.push(format!("{CUSTOM}\t自訂（scheme.json）"));
+        }
+        out(lines.join("\n"))
+    })
+    .unwrap_or(std::ptr::null_mut())
 }
 
 #[no_mangle]
@@ -231,5 +309,31 @@ pub extern "C" fn zsp_is_tone_key(key: u32) -> i32 {
 pub unsafe extern "C" fn zsp_string_free(p: *mut c_char) {
     if !p.is_null() {
         drop(CString::from_raw(p));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_settings() {
+        assert_eq!(settings_scheme(r#"{"scheme":"xiaohe"}"#).as_deref(), Some("xiaohe"));
+        assert_eq!(settings_scheme("{}"), None);
+        assert_eq!(settings_scheme("not json"), None);
+    }
+
+    #[test]
+    fn picks_initial_scheme() {
+        let dir = std::env::temp_dir().join(format!("zsp-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(initial_scheme_id(&dir), "ziranma");
+        std::fs::write(dir.join("scheme.json"), "{}").unwrap();
+        assert_eq!(initial_scheme_id(&dir), "custom");
+        std::fs::write(dir.join("settings.json"), r#"{"scheme":"mspy"}"#).unwrap();
+        assert_eq!(initial_scheme_id(&dir), "mspy");
+        std::fs::write(dir.join("settings.json"), r#"{"scheme":"nope"}"#).unwrap();
+        assert_eq!(initial_scheme_id(&dir), "custom");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

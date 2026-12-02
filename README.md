@@ -54,4 +54,6 @@ cargo run --release --bin zsp -- --eval data/generated/eval.tsv   # 有本機資
 - 選過的字詞會排到最前面（即使上下文偏好別的字）。選錯了：在候選列表按 Option＋數字，把那個學到的字詞忘掉。
 - 單按一下 Shift 切換中／英文；開著 Caps Lock 時打小寫英文（加 Shift 打大寫）。
 單獨打注音符號：只打第一鍵再按空白（`b` 空白 → ㄅ），或用數字從候選選（`a` → ㄚ ㄞ ㄠ ㄢ ㄤ）；或先按 `` ` `` 進入符號模式，照大千鍵盤位置連續打（`` ` `` `1qa` 空白 → ㄅㄆㄇ）。
-使用者詞庫存在 `~/Library/Application Support/ZhuyinShuangpin/user.json`；放一份 `scheme.json` 在同一個資料夾可以換鍵位。
+使用者詞庫存在 `~/Library/Application Support/ZhuyinShuangpin/user.json`。
+
+換鍵位：點選單列的 ㄓ 圖示 →「鍵位方案」，可選自然碼、小鶴、微軟雙拼、大千式（實驗；數字鍵還會跟選字衝突），立即生效，選擇記在同一資料夾的 `settings.json`。要用自己的鍵位，把方案檔存成 `scheme.json` 放進資料夾（選單「打開資料夾」），選單就會多出「自訂」。
