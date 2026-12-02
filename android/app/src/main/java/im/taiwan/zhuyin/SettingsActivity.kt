@@ -71,19 +71,22 @@ class SettingsActivity : Activity() {
             (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
         }
 
-        heading("雙拼方案")
+        heading("鍵位方案")
         val current = Native.currentScheme()
         val group = RadioGroup(this)
         Native.schemes().lines().filter { it.isNotBlank() }.forEach { line ->
             val parts = line.split('\t', limit = 2)
             val id = parts[0]
             val name = parts.getOrElse(1) { id }
-            group.addView(RadioButton(this).apply {
+            // each button needs its own view id, or the group can't uncheck the others
+            val button = RadioButton(this).apply {
+                this.id = android.view.View.generateViewId()
                 text = name
                 setTextColor(p.ink)
-                isChecked = id == current
                 setOnClickListener { Native.setScheme(id) }
-            })
+            }
+            group.addView(button)
+            if (id == current) group.check(button.id)
         }
         col.addView(group)
 
