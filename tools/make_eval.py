@@ -2,11 +2,12 @@
 
 Readings come from the generated dictionary by forward longest match (most frequent
 reading wins), then each syllable is encoded with the chosen key scheme.
-Usage: python3 -I tools/make_eval.py data/generated/dict.tsv schemes/ziranma.json data/eval_sentences.txt > data/generated/eval.tsv
+Usage: python3 -I tools/make_eval.py data/generated/dict.tsv schemes/ziranma.json data/eval_sentences.txt [--tones] > data/generated/eval.tsv
 """
 import json, re, sys
 
 dict_path, scheme_path, sent_path = sys.argv[1:4]
+with_tones = "--tones" in sys.argv[4:]
 best = {}
 for line in open(dict_path, encoding="utf-8"):
     if line.startswith("#"):
@@ -30,5 +31,7 @@ for sent in open(sent_path, encoding="utf-8"):
                 break
         else:
             sys.exit(f"no reading for {sent[i]} in {sent}")
-    keys = "".join(codes[re.sub("[˙ˊˇˋ]", "", s)] for s in syls)
+    def tone(s):
+        return "5" if "˙" in s else "2" if "ˊ" in s else "3" if "ˇ" in s else "4" if "ˋ" in s else "1"
+    keys = "".join(codes[re.sub("[˙ˊˇˋ]", "", s)] + (scheme["tone"][tone(s)] if with_tones else "") for s in syls)
     print(f"{keys}\t{sent}")

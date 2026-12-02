@@ -12,7 +12,7 @@ use crate::user::UserDict;
 /// Each time the user picks a word it counts like this many corpus occurrences.
 const USER_BOOST: f64 = 2000.0;
 /// Penalty per syllable whose typed tone differs from the dictionary tone.
-const TONE_MISMATCH: f64 = 3.0;
+const TONE_MISMATCH: f64 = 6.0;
 /// Score for showing raw Zhuyin when nothing in the dictionary matches.
 const UNKNOWN: f64 = -30.0;
 /// States kept per lattice position during search.
@@ -27,6 +27,8 @@ pub struct Candidate {
     /// number of syllables this candidate consumes
     pub len: usize,
     pub score: f64,
+    /// tone-mismatch penalty already included in `score`; also applied to the bigram part
+    pub penalty: f64,
 }
 
 pub struct Engine {
@@ -63,7 +65,8 @@ impl Engine {
         match (&self.lm, prev) {
             (Some(lm), Some(p)) => {
                 let bi = lm.prob(p, &c.word).unwrap_or(0.0);
-                (self.lambda * bi + (1.0 - self.lambda) * c.score.exp()).ln()
+                // the typed tone must also outweigh context, so the penalty applies to both parts
+                (self.lambda * bi + (1.0 - self.lambda) * (c.score + c.penalty).exp()).ln() - c.penalty
             }
             _ => c.score,
         }
@@ -81,11 +84,15 @@ impl Engine {
             let part = &syls[..len];
             let k = keys(part);
             let mut push = |word: &str, freq: f64, mismatches: usize| {
-                let score = (freq + 1.0).ln() - ln_total - mismatches as f64 * TONE_MISMATCH;
+                let penalty = mismatches as f64 * TONE_MISMATCH;
+                let score = (freq + 1.0).ln() - ln_total - penalty;
                 match out.iter_mut().find(|c| c.word == word && c.len == len) {
-                    Some(c) if c.score < score => c.score = score,
+                    Some(c) if c.score < score => {
+                        c.score = score;
+                        c.penalty = penalty;
+                    }
                     Some(_) => {}
-                    None => out.push(Candidate { word: word.to_string(), len, score }),
+                    None => out.push(Candidate { word: word.to_string(), len, score, penalty }),
                 }
             };
             for e in self.dict.lookup(&k) {
@@ -105,7 +112,7 @@ impl Engine {
     pub fn convert(&self, syls: &[Syllable]) -> Vec<Candidate> {
         let n = syls.len();
         let mut states: Vec<Vec<State>> = (0..=n).map(|_| Vec::new()).collect();
-        states[0].push(State { score: 0.0, back: None, cand: Candidate { word: String::new(), len: 0, score: 0.0 } });
+        states[0].push(State { score: 0.0, back: None, cand: Candidate { word: String::new(), len: 0, score: 0.0, penalty: 0.0 } });
         for i in 0..n {
             if states[i].is_empty() {
                 continue;
@@ -114,7 +121,7 @@ impl Engine {
             states[i].truncate(BEAM);
             let mut cands = self.words_at(&syls[i..]);
             if !cands.iter().any(|c| c.len == 1) {
-                cands.push(Candidate { word: syls[i].zhuyin.clone(), len: 1, score: UNKNOWN });
+                cands.push(Candidate { word: syls[i].zhuyin.clone(), len: 1, score: UNKNOWN, penalty: 0.0 });
             }
             for si in 0..states[i].len() {
                 let (base, prev) = (states[i][si].score, (i > 0).then(|| states[i][si].cand.word.clone()));
@@ -154,7 +161,7 @@ impl Engine {
         let mut c = self.words_at(syls);
         c.sort_by(|a, b| b.len.cmp(&a.len).then(b.score.total_cmp(&a.score)));
         if c.is_empty() && !syls.is_empty() {
-            c.push(Candidate { word: syls[0].zhuyin.clone(), len: 1, score: UNKNOWN });
+            c.push(Candidate { word: syls[0].zhuyin.clone(), len: 1, score: UNKNOWN, penalty: 0.0 });
         }
         c.truncate(limit);
         c

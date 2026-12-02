@@ -306,6 +306,19 @@ mod tests {
     }
 
     #[test]
+    fn number_tones_pick_the_right_character() {
+        let mut e = engine();
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "vs");
+        assert_eq!(s.preedit(&e), "中");
+        type_keys(&mut s, &e, "4"); // ㄓㄨㄥˋ
+        assert_eq!(s.preedit(&e), "重");
+        assert!(!s.input(&e, '4')); // a second tone is rejected
+        type_keys(&mut s, &e, "wf2"); // 文 ㄨㄣˊ
+        assert_eq!(s.commit(&mut e), "重文");
+    }
+
+    #[test]
     fn commit_raw_returns_letters() {
         let e = engine();
         let mut s = Session::new();

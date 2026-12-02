@@ -159,7 +159,8 @@ def build(key):
             if i in ("j", "q", "x") and f == "v":
                 continue  # ju/qu/xu reuse the u key; show ㄩ on the n/l key (v)
             fin.setdefault(F, code[1])
-    tone = {"1": " ", "2": "6", "3": "3", "4": "4", "5": "7"}
+    # pinyin-style number tones: 1–4, 5 = light tone (space stays "commit")
+    tone = {"1": "1", "2": "2", "3": "3", "4": "4", "5": "5"}
     return {"name": NAMES[key], "init": init, "zero": zero, "fin": fin, "tone": tone, "syllables": syllables}
 
 

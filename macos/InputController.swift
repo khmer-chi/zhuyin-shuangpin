@@ -66,13 +66,22 @@ class ZSPInputController: IMKInputController {
               let scalar = chars.unicodeScalars.first else { return composing }
         let c = Character(scalar)
 
-        // Letters (and, in symbol mode, the whole 大千 keyboard) go to the core first.
+        // Shift + 1…9 always picks a candidate (plain digits may be tones).
+        if composing, flags.contains(.shift), let d = Int(event.charactersIgnoringModifiers ?? ""), (1...9).contains(d) {
+            if d <= candidates.count { select(d - 1, client) }
+            return true
+        }
+        // Letters, tone digits (and, in symbol mode, the whole 大千 keyboard) go to the core first.
         if !c.isUppercase, zsp_session_input(session, scalar.value) != 0 {
             update(client)
             return true
         }
         if composing, let d = c.wholeNumberValue, (1...9).contains(d) {
-            if d <= candidates.count { select(d - 1, client) }
+            if zsp_is_tone_key(scalar.value) != 0 {
+                NSSound.beep()  // tone key that doesn't fit here (e.g. a second tone)
+            } else if d <= candidates.count {
+                select(d - 1, client)
+            }
             return true
         }
         if let p = fullWidth[c] {

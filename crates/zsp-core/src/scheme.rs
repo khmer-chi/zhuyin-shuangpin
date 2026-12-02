@@ -231,6 +231,10 @@ impl Scheme {
         }
     }
 
+    pub fn is_tone_key(&self, key: char) -> bool {
+        self.tone_keys.contains_key(&key)
+    }
+
     /// Keys for a toneless syllable, e.g. "ㄓㄨㄥ" → "5c".
     pub fn keys_for(&self, zhuyin: &str) -> Option<String> {
         self.encode.get(zhuyin).map(|(a, b)| format!("{a}{b}"))

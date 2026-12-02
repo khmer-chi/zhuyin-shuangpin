@@ -174,6 +174,13 @@ pub unsafe extern "C" fn zsp_session_commit_raw(s: *mut Session) -> *mut c_char 
     out(s.commit_raw())
 }
 
+/// 1 if `key` is a tone key in the active scheme (then plain digits don't select candidates).
+#[no_mangle]
+pub extern "C" fn zsp_is_tone_key(key: u32) -> i32 {
+    let Some(c) = char::from_u32(key) else { return 0 };
+    with(|g| g.engine.scheme.is_tone_key(c) as i32).unwrap_or(0)
+}
+
 /// # Safety
 /// `p` must come from this library, or be NULL.
 #[no_mangle]
