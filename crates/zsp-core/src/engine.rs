@@ -97,7 +97,7 @@ impl Engine {
                 continue;
             }
             for len in 1..=self.dict.max_len().min(n - i) {
-                let top = self.dict.lookup(&keys(&syls[i..i + len])).iter().map(|e| e.freq).max();
+                let top = self.dict.lookup(&keys(&syls[i..i + len])).map(|e| e.freq).max();
                 let step = match top {
                     Some(f) => (f as f64 + 1.0).ln() - ln_total,
                     None if len == 1 => UNKNOWN,
@@ -131,8 +131,8 @@ impl Engine {
             };
             for e in self.dict.lookup(&k) {
                 let mismatches =
-                    part.iter().zip(&e.tones).filter(|(s, t)| s.tone.is_some_and(|typed| typed != **t)).count();
-                push(&e.word, e.freq as f64, mismatches, self.user.count(&e.word, &k));
+                    part.iter().zip(e.tones).filter(|(s, t)| s.tone.is_some_and(|typed| typed != **t)).count();
+                push(e.word, e.freq as f64, mismatches, self.user.count(e.word, &k));
             }
             for (word, count) in self.user.words(&k) {
                 push(word, 0.0, 0, count);

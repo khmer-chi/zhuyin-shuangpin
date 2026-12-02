@@ -5,8 +5,17 @@ cd "$(dirname "$0")/.."
 DATA="$HOME/Library/Application Support/ZhuyinShuangpin"
 DEST="$HOME/Library/Input Methods/ZhuyinShuangpin.app"
 mkdir -p "$DATA" "$HOME/Library/Input Methods"
-[ -f data/generated/dict.tsv ] && cp data/generated/dict.tsv "$DATA/"
-[ -f data/raw/static_lm.arpa ] && cp data/raw/static_lm.arpa "$DATA/"
+# compact memory-mapped data (build with: zsp --build-data data/generated); drop old text copies
+if [ -f data/generated/dict.bin ]; then
+  cp data/generated/dict.bin "$DATA/" && rm -f "$DATA/dict.tsv"
+elif [ -f data/generated/dict.tsv ]; then
+  cp data/generated/dict.tsv "$DATA/"
+fi
+if [ -f data/generated/lm.bin ]; then
+  cp data/generated/lm.bin "$DATA/" && rm -f "$DATA/static_lm.arpa"
+elif [ -f data/raw/static_lm.arpa ]; then
+  cp data/raw/static_lm.arpa "$DATA/"
+fi
 pkill -x ZhuyinShuangpin || true
 rm -rf "$DEST"
 cp -R target/macos/ZhuyinShuangpin.app "$DEST"

@@ -14,10 +14,11 @@ struct Args {
     eval: Option<PathBuf>,
     lm: Option<PathBuf>,
     lambda: Option<f64>,
+    build_data: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args { scheme: None, dict: None, user: PathBuf::from("user.json"), eval: None, lm: None, lambda: None };
+    let mut a = Args { scheme: None, dict: None, user: PathBuf::from("user.json"), eval: None, lm: None, lambda: None, build_data: None };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
         let mut val = || it.next().ok_or(format!("{flag} 後面要接檔案路徑"));
@@ -27,9 +28,10 @@ fn parse_args() -> Result<Args, String> {
             "--user" => a.user = val()?.into(),
             "--eval" => a.eval = Some(val()?.into()),
             "--lm" => a.lm = Some(val()?.into()),
+            "--build-data" => a.build_data = Some(val()?.into()),
             "--lambda" => a.lambda = Some(val()?.parse().map_err(|_| "--lambda 要接 0 到 1 的數字".to_string())?),
             "-h" | "--help" => {
-                println!("zsp [--scheme ziranma|xiaohe|mspy|daqian|鍵位.json] [--dict 詞庫.tsv] [--lm 模型.arpa] [--lambda 0.8] [--user 使用者詞庫.json] [--eval 評估.tsv]");
+                println!("zsp [--scheme ziranma|xiaohe|mspy|daqian|鍵位.json] [--dict 詞庫.tsv] [--lm 模型.arpa] [--lambda 0.8] [--user 使用者詞庫.json] [--eval 評估.tsv] [--build-data 輸出資料夾]");
                 std::process::exit(0);
             }
             other => return Err(format!("不認得的參數：{other}")),
@@ -58,13 +60,14 @@ fn build() -> Result<(Engine, PathBuf, Option<PathBuf>), String> {
     }
     // Without flags, use the locally built real data when it exists.
     let local = |p: &str| Some(PathBuf::from(p)).filter(|p| p.exists());
-    let dict_path = args.dict.clone().or_else(|| local("data/generated/dict.tsv"));
-    let lm_path = args.lm.clone().or_else(|| local("data/raw/static_lm.arpa"));
-    let dict_text = match &dict_path {
-        Some(p) => read(p)?,
-        None => zsp_core::SAMPLE_DICT_TSV.to_string(),
+    let dict_path = args.dict.clone().or_else(|| local("data/generated/dict.bin")).or_else(|| local("data/generated/dict.tsv"));
+    let lm_path = args.lm.clone().or_else(|| local("data/generated/lm.bin")).or_else(|| local("data/raw/static_lm.arpa"));
+    let is_bin = |p: &PathBuf| p.extension().is_some_and(|e| e == "bin");
+    let dict = match &dict_path {
+        Some(p) if is_bin(p) => Dictionary::open(p)?,
+        Some(p) => Dictionary::from_tsv(&read(p)?)?,
+        None => Dictionary::from_tsv(zsp_core::SAMPLE_DICT_TSV)?,
     };
-    let dict = Dictionary::from_tsv(&dict_text)?;
     let user = if args.user.exists() {
         UserDict::from_json(&read(&args.user)?).map_err(|e| format!("使用者詞庫格式錯誤：{e}"))?
     } else {
@@ -73,12 +76,25 @@ fn build() -> Result<(Engine, PathBuf, Option<PathBuf>), String> {
     println!("鍵位：{}（{} 個音節）  詞庫：{} 筆  使用者詞庫：{}", scheme.name, scheme.syllable_count(), dict.len(), args.user.display());
     let mut engine = Engine::new(scheme, dict, user);
     if let Some(p) = &lm_path {
-        let lm = zsp_core::Bigram::from_arpa(&read(p)?)?;
+        let lm = if is_bin(p) { zsp_core::Bigram::open(p)? } else { zsp_core::Bigram::from_arpa(&read(p)?)? };
         println!("語言模型：{} 組 bigram", lm.len());
         engine = engine.with_lm(lm);
     }
     if let Some(l) = args.lambda {
         engine.lambda = l;
+    }
+    if let Some(dir) = &args.build_data {
+        // compact, memory-mappable copies for the IME and the iOS keyboard
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        let write = |name: &str, bytes: &[u8]| {
+            std::fs::write(dir.join(name), bytes).map_err(|e| format!("寫不進 {name}：{e}"))
+        };
+        write("dict.bin", engine.dict.bytes())?;
+        if let Some(lm) = &engine.lm {
+            write("lm.bin", lm.bytes())?;
+        }
+        println!("已寫入 {}", dir.display());
+        std::process::exit(0);
     }
     Ok((engine, args.user, args.eval))
 }

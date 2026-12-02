@@ -1,6 +1,7 @@
 //! 注音雙拼 input method core: key scheme, dictionary, conversion and user learning.
 //! Platform shells (macOS, Windows, iOS, Android) call into this crate.
 
+mod blob;
 pub mod dict;
 pub mod engine;
 pub mod inventory;

@@ -59,17 +59,25 @@ fn load(dir: &PathBuf) -> Result<Global, String> {
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
     let scheme_id = initial_scheme_id(dir);
     let (scheme, _) = Scheme::compile(&scheme_config(dir, &scheme_id)?);
-    let dict = Dictionary::from_tsv(&read("dict.tsv").unwrap_or_else(|| zsp_core::SAMPLE_DICT_TSV.to_string()))?;
+    // prefer the compact memory-mapped files; text files still work
+    let dict = if dir.join("dict.bin").exists() {
+        Dictionary::open(&dir.join("dict.bin"))?
+    } else {
+        Dictionary::from_tsv(&read("dict.tsv").unwrap_or_else(|| zsp_core::SAMPLE_DICT_TSV.to_string()))?
+    };
     let user_path = dir.join("user.json");
     let user = read("user.json").map(|t| UserDict::from_json(&t)).transpose().map_err(|e| e.to_string())?;
     let mut engine = Engine::new(scheme, dict, user.unwrap_or_default());
-    if let Some(t) = read("static_lm.arpa") {
+    if dir.join("lm.bin").exists() {
+        engine = engine.with_lm(Bigram::open(&dir.join("lm.bin"))?);
+    } else if let Some(t) = read("static_lm.arpa") {
         engine = engine.with_lm(Bigram::from_arpa(&t)?);
     }
     Ok(Global { engine, user_path, dir: dir.clone(), scheme_id })
 }
 
-/// Load data from `data_dir` (dict.tsv, static_lm.arpa, scheme.json, user.json; all optional).
+/// Load data from `data_dir` (dict.bin or dict.tsv, lm.bin or static_lm.arpa, settings.json,
+/// scheme.json, user.json; all optional).
 /// Returns 0 on success, 1 if already initialised, -1 on error.
 ///
 /// # Safety
