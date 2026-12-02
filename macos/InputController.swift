@@ -46,9 +46,13 @@ class ZSPInputController: IMKInputController {
             zsp_session_cancel(session)
             update(client)
             return true
-        case 36, 76:  // return: send the typed letters as they are
+        case 36, 76:  // return commits the Chinese text; Shift+Return sends the typed letters
             guard composing else { return false }
-            insert(take(zsp_session_commit_raw(session)) ?? "", client)
+            if flags.contains(.shift) {
+                insert(take(zsp_session_commit_raw(session)) ?? "", client)
+            } else {
+                commit(client)
+            }
             return true
         case 49:  // space: commit the best conversion
             guard composing else { return false }
@@ -66,22 +70,22 @@ class ZSPInputController: IMKInputController {
               let scalar = chars.unicodeScalars.first else { return composing }
         let c = Character(scalar)
 
-        // Shift + 1…9 always picks a candidate (plain digits may be tones).
-        if composing, flags.contains(.shift), let d = Int(event.charactersIgnoringModifiers ?? ""), (1...9).contains(d) {
-            if d <= candidates.count { select(d - 1, client) }
-            return true
-        }
-        // Letters, tone digits (and, in symbol mode, the whole 大千 keyboard) go to the core first.
-        if !c.isUppercase, zsp_session_input(session, scalar.value) != 0 {
-            update(client)
-            return true
-        }
-        if composing, let d = c.wholeNumberValue, (1...9).contains(d) {
-            if zsp_is_tone_key(scalar.value) != 0 {
-                NSSound.beep()  // tone key that doesn't fit here (e.g. a second tone)
-            } else if d <= candidates.count {
-                select(d - 1, client)
+        // Digits while composing: Shift + digit = tone, plain digit = pick a candidate.
+        if composing, let base = event.charactersIgnoringModifiers?.unicodeScalars.first,
+           let d = Int(String(base)) {
+            if flags.contains(.shift) {
+                if zsp_session_input(session, base.value) != 0 { update(client) } else { NSSound.beep() }
+                return true
             }
+            if !candidates.isEmpty {
+                if (1...9).contains(d), d <= candidates.count { select(d - 1, client) } else { NSSound.beep() }
+                return true
+            }
+            // no candidates (symbol mode): the digit is input
+        }
+        // Letters (and, in symbol mode, the whole 大千 keyboard) go to the core.
+        if !c.isUppercase, !(c.isNumber && !composing), zsp_session_input(session, scalar.value) != 0 {
+            update(client)
             return true
         }
         if let p = fullWidth[c] {

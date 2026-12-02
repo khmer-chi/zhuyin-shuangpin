@@ -123,7 +123,7 @@ textarea { width: 100%; box-sizing: border-box; min-height: 120px; font-family: 
     <li><b>zh ch sh</b><span>小鶴、自然碼、微軟都是 ㄓ <kbd>v</kbd>、ㄔ <kbd>i</kbd>、ㄕ <kbd>u</kbd>。</span></li>
     <li><b>沒有聲母的字</b><span>照拼音拼法：一 <kbd>y</kbd><kbd>i</kbd>、五 <kbd>w</kbd><kbd>u</kbd>、安 <kbd>a</kbd><kbd>n</kbd>（微軟用 <kbd>o</kbd> 開頭：<kbd>o</kbd><kbd>j</kbd>）。</span></li>
     <li><b>ㄐㄑㄒ＋ㄩ</b><span>居 <kbd>j</kbd><kbd>u</kbd>、女 <kbd>n</kbd><kbd>v</kbd>，和拼音一樣；<kbd>j</kbd><kbd>v</kbd> 也接受。</span></li>
-    <li><b>聲調可打可不打</b><span>兩鍵後接數字：<kbd>1</kbd>–<kbd>4</kbd> 一到四聲、<kbd>5</kbd> 輕聲，例如重 <kbd>v</kbd><kbd>s</kbd><kbd>4</kbd>。</span></li>
+    <li><b>聲調可打可不打</b><span>兩鍵後按 Shift＋數字：<kbd>1</kbd>–<kbd>4</kbd> 一到四聲、<kbd>5</kbd> 輕聲，例如重 <kbd>v</kbd><kbd>s</kbd> Shift＋<kbd>4</kbd>（這個試打頁直接按數字也可以）。</span></li>
   </ul>
 
   <ul class="rules" id="rules-daqian" hidden>
@@ -402,7 +402,8 @@ document.addEventListener('keydown', e => {
   if (e.isComposing || e.key === 'Process' || e.keyCode === 229) { setStatus('<span class="warn">系統的中文輸入法正在攔截按鍵，請先切到英文輸入再打</span>'); return; }
   if (e.key === 'Backspace') { e.preventDefault(); back(); return; }
   if (e.key === 'Escape') { clearAll(); return; }
-  const k = e.key.length === 1 ? e.key.toLowerCase() : null;
+  const shiftDigit = e.shiftKey && /^Digit[0-9]$/.test(e.code) ? e.code.slice(5) : null;
+  const k = shiftDigit || (e.key.length === 1 ? e.key.toLowerCase() : null);
   if (k && ALL_KEYS.has(k)) {
     e.preventDefault(); press(k);
     const el = document.querySelector(`.key[data-k="${CSS.escape(k)}"]`) || (k === ' ' ? $('k-space') : null);
