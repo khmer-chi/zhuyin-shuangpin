@@ -49,6 +49,15 @@ impl UserDict {
         *self.map.entry(syls.to_vec()).or_default().entry(word.to_string()).or_default() += 1;
     }
 
+    pub fn forget(&mut self, word: &str, syls: &[String]) -> bool {
+        let Some(words) = self.map.get_mut(syls) else { return false };
+        let removed = words.remove(word).is_some();
+        if words.is_empty() {
+            self.map.remove(syls);
+        }
+        removed
+    }
+
     pub fn count(&self, word: &str, syls: &[String]) -> u32 {
         self.map.get(syls).and_then(|w| w.get(word)).copied().unwrap_or(0)
     }

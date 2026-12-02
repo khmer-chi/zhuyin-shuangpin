@@ -153,6 +153,50 @@ pub unsafe extern "C" fn zsp_session_select(s: *mut Session, index: u32) -> *mut
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// Move the focus one word left (delta < 0) or right. 1 if composing.
+///
+/// # Safety
+/// `s` must be a live session.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_move(s: *mut Session, delta: i32) -> i32 {
+    let Some(s) = s.as_mut() else { return 0 };
+    with(|g| s.move_focus(&g.engine, delta) as i32).unwrap_or(0)
+}
+
+/// UTF-16 range of the focused word inside the preedit. 1 if there is one.
+///
+/// # Safety
+/// `s` must be a live session; `start` and `len` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_focus(s: *const Session, start: *mut u32, len: *mut u32) -> i32 {
+    let Some(s) = s.as_ref() else { return 0 };
+    match with(|g| s.focus_range(&g.engine)).flatten() {
+        Some((a, b)) if !start.is_null() && !len.is_null() => {
+            *start = a as u32;
+            *len = b as u32;
+            1
+        }
+        _ => 0,
+    }
+}
+
+/// Forget the learned candidate at `index` (at the focus). 1 if removed.
+///
+/// # Safety
+/// `s` must be a live session.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_forget(s: *mut Session, index: u32) -> i32 {
+    let Some(s) = s.as_mut() else { return 0 };
+    with(|g| {
+        let removed = s.forget(&mut g.engine, index as usize);
+        if removed {
+            save(g);
+        }
+        removed as i32
+    })
+    .unwrap_or(0)
+}
+
 /// # Safety
 /// `s` must be a live session.
 #[no_mangle]

@@ -9,8 +9,9 @@ use crate::lm::Bigram;
 use crate::scheme::{Scheme, Syllable};
 use crate::user::UserDict;
 
-/// Each time the user picks a word it counts like this many corpus occurrences.
-const USER_BOOST: f64 = 2000.0;
+/// A learned word is placed this far (log) above the best word it competes with,
+/// plus ln(times picked).
+const LEARN_MARGIN: f64 = 1.0;
 /// Penalty per syllable whose typed tone differs from the dictionary tone.
 const TONE_MISMATCH: f64 = 6.0;
 /// Score for showing raw Zhuyin when nothing in the dictionary matches.
@@ -29,6 +30,14 @@ pub struct Candidate {
     pub score: f64,
     /// tone-mismatch penalty already included in `score`; also applied to the bigram part
     pub penalty: f64,
+    /// how many times the user picked this word for these syllables
+    pub learned: u32,
+}
+
+impl Candidate {
+    fn raw(word: &str, len: usize, score: f64) -> Self {
+        Candidate { word: word.to_string(), len, score, penalty: 0.0, learned: 0 }
+    }
 }
 
 pub struct Engine {
@@ -76,6 +85,30 @@ impl Engine {
         self.dict.max_len().max(self.user.max_len()).max(1)
     }
 
+    /// Unigram score of the best dictionary-only segmentation of `syls`
+    /// (what typing them without the learned word would give).
+    fn dict_path_score(&self, syls: &[Syllable]) -> f64 {
+        let ln_total = (self.dict.total() as f64).ln();
+        let n = syls.len();
+        let mut best = vec![f64::NEG_INFINITY; n + 1];
+        best[0] = 0.0;
+        for i in 0..n {
+            if best[i] == f64::NEG_INFINITY {
+                continue;
+            }
+            for len in 1..=self.dict.max_len().min(n - i) {
+                let top = self.dict.lookup(&keys(&syls[i..i + len])).iter().map(|e| e.freq).max();
+                let step = match top {
+                    Some(f) => (f as f64 + 1.0).ln() - ln_total,
+                    None if len == 1 => UNKNOWN,
+                    None => continue,
+                };
+                best[i + len] = best[i + len].max(best[i] + step);
+            }
+        }
+        best[n]
+    }
+
     /// All words that start at the beginning of `syls`, any length.
     fn words_at(&self, syls: &[Syllable]) -> Vec<Candidate> {
         let ln_total = (self.dict.total() as f64).ln();
@@ -83,50 +116,101 @@ impl Engine {
         for len in 1..=self.max_len().min(syls.len()) {
             let part = &syls[..len];
             let k = keys(part);
-            let mut push = |word: &str, freq: f64, mismatches: usize| {
+            let mut group: Vec<Candidate> = Vec::new();
+            let mut push = |word: &str, freq: f64, mismatches: usize, learned: u32| {
                 let penalty = mismatches as f64 * TONE_MISMATCH;
                 let score = (freq + 1.0).ln() - ln_total - penalty;
-                match out.iter_mut().find(|c| c.word == word && c.len == len) {
+                match group.iter_mut().find(|c| c.word == word) {
                     Some(c) if c.score < score => {
                         c.score = score;
                         c.penalty = penalty;
                     }
                     Some(_) => {}
-                    None => out.push(Candidate { word: word.to_string(), len, score, penalty }),
+                    None => group.push(Candidate { word: word.to_string(), len, score, penalty, learned }),
                 }
             };
             for e in self.dict.lookup(&k) {
                 let mismatches =
                     part.iter().zip(&e.tones).filter(|(s, t)| s.tone.is_some_and(|typed| typed != **t)).count();
-                let user = self.user.count(&e.word, &k) as f64;
-                push(&e.word, e.freq as f64 + user * USER_BOOST, mismatches);
+                push(&e.word, e.freq as f64, mismatches, self.user.count(&e.word, &k));
             }
             for (word, count) in self.user.words(&k) {
-                push(word, count as f64 * USER_BOOST, 0);
+                push(word, 0.0, 0, count);
             }
+            // Learned words go just above the best word they compete with. A learned
+            // phrase the dictionary doesn't have competes with the plain segmentation.
+            let top = group.iter().filter(|c| c.learned == 0).map(|c| c.score).fold(f64::NEG_INFINITY, f64::max);
+            let rival = if top.is_finite() { top } else { self.dict_path_score(part) };
+            for c in group.iter_mut().filter(|c| c.learned > 0) {
+                c.score = c.score.max(rival) + LEARN_MARGIN + (c.learned as f64).ln();
+            }
+            out.extend(group);
         }
         out
     }
 
+    /// Remember that the user chose `word` for these syllables.
+    pub fn learn(&mut self, word: &str, syls: &[Syllable]) {
+        // Raw Zhuyin fallbacks are not words; don't learn them.
+        if word.chars().any(|c| ('\u{3105}'..='\u{312F}').contains(&c)) {
+            return;
+        }
+        self.user.learn(word, &keys(syls));
+    }
+
+    /// Drop what was learned about `word` for these syllables. True if anything was removed.
+    pub fn forget(&mut self, word: &str, syls: &[Syllable]) -> bool {
+        self.user.forget(word, &keys(syls))
+    }
+
     /// Best whole-sentence conversion, as the list of words on the best path.
     pub fn convert(&self, syls: &[Syllable]) -> Vec<Candidate> {
+        self.convert_with(syls, &[], &[])
+    }
+
+    /// Like `convert`, but each pin (start, len, word) forces `word` over those
+    /// syllables, and no word crosses a position listed in `breaks`.
+    pub fn convert_with(&self, syls: &[Syllable], pins: &[(usize, usize, String)], breaks: &[usize]) -> Vec<Candidate> {
         let n = syls.len();
         let mut states: Vec<Vec<State>> = (0..=n).map(|_| Vec::new()).collect();
-        states[0].push(State { score: 0.0, back: None, cand: Candidate { word: String::new(), len: 0, score: 0.0, penalty: 0.0 } });
+        states[0].push(State { score: 0.0, back: None, cand: Candidate::raw("", 0, 0.0) });
         for i in 0..n {
             if states[i].is_empty() {
                 continue;
             }
             states[i].sort_by(|a, b| b.score.total_cmp(&a.score));
             states[i].truncate(BEAM);
-            let mut cands = self.words_at(&syls[i..]);
-            if !cands.iter().any(|c| c.len == 1) {
-                cands.push(Candidate { word: syls[i].zhuyin.clone(), len: 1, score: UNKNOWN, penalty: 0.0 });
-            }
+            let cands: Vec<Candidate> = if let Some((_, len, word)) = pins.iter().find(|p| p.0 == i) {
+                let found = self.words_at(&syls[i..]).into_iter().find(|c| c.len == *len && &c.word == word);
+                vec![found.unwrap_or_else(|| Candidate::raw(word, *len, 0.0))]
+            } else {
+                // words may not run into a pinned span
+                let limit =
+                    pins.iter().map(|p| p.0).chain(breaks.iter().copied()).filter(|&p| p > i).min().unwrap_or(n);
+                let mut cands: Vec<Candidate> =
+                    self.words_at(&syls[i..limit]).into_iter().collect();
+                if !cands.iter().any(|c| c.len == 1) {
+                    cands.push(Candidate::raw(&syls[i].zhuyin, 1, UNKNOWN));
+                }
+                cands
+            };
             for si in 0..states[i].len() {
                 let (base, prev) = (states[i][si].score, (i > 0).then(|| states[i][si].cand.word.clone()));
-                for c in &cands {
-                    let score = base + self.transition(prev.as_deref(), c);
+                let mut t: Vec<f64> = cands.iter().map(|c| self.transition(prev.as_deref(), c)).collect();
+                // In context too, a learned word sits just above the best word it competes
+                // with (same syllables), so the bigram can't undo what the user chose.
+                for a in 0..cands.len() {
+                    if cands[a].learned == 0 {
+                        continue;
+                    }
+                    let rival = (0..cands.len())
+                        .filter(|&b| cands[b].learned == 0 && cands[b].len == cands[a].len)
+                        .map(|b| t[b])
+                        .fold(f64::NEG_INFINITY, f64::max);
+                    t[a] = t[a].max(rival + LEARN_MARGIN + (cands[a].learned as f64).ln());
+                }
+                for (c, t) in cands.iter().zip(&t) {
+                    let score = base + t;
                     let j = i + c.len;
                     match states[j].iter_mut().find(|s| s.cand.word == c.word) {
                         Some(s) if s.score >= score => {}
@@ -161,20 +245,12 @@ impl Engine {
         let mut c = self.words_at(syls);
         c.sort_by(|a, b| b.len.cmp(&a.len).then(b.score.total_cmp(&a.score)));
         if c.is_empty() && !syls.is_empty() {
-            c.push(Candidate { word: syls[0].zhuyin.clone(), len: 1, score: UNKNOWN, penalty: 0.0 });
+            c.push(Candidate::raw(&syls[0].zhuyin, 1, UNKNOWN));
         }
         c.truncate(limit);
         c
     }
 
-    /// Remember that the user chose `word` for these syllables.
-    pub fn learn(&mut self, word: &str, syls: &[Syllable]) {
-        // Raw Zhuyin fallbacks are not words; don't learn them.
-        if word.chars().any(|c| ('\u{3105}'..='\u{312F}').contains(&c)) {
-            return;
-        }
-        self.user.learn(word, &keys(syls));
-    }
 }
 
 #[cfg(test)]
@@ -233,6 +309,29 @@ mod tests {
         let syls = e.scheme.parse("5c2l").unwrap(); // ㄓㄨㄥ ㄉㄠ
         e.learn("中道", &syls);
         assert_eq!(sentence(&e, "5c2l"), "中道");
+    }
+
+    #[test]
+    fn learned_word_beats_frequency_and_context() {
+        let mut e = engine();
+        // a bigram model that strongly prefers 我→中
+        let lm = Bigram::from_arpa("\\1-grams:\n-1 我\n-1 中\n-1 鐘\n\\2-grams:\n-0.01 我 中\n\\end\\\n").unwrap();
+        e = e.with_lm(lm);
+        assert_eq!(sentence(&e, "jw5c"), "我中");
+        let syls = e.scheme.parse("5c").unwrap();
+        e.learn("鐘", &syls);
+        assert_eq!(sentence(&e, "jw5c"), "我鐘");
+        assert!(e.forget("鐘", &syls));
+        assert_eq!(sentence(&e, "jw5c"), "我中");
+    }
+
+    #[test]
+    fn pins_force_a_word() {
+        let e = engine();
+        let syls = e.scheme.parse("jwaowa").unwrap(); // 我 每天
+        let out: String =
+            e.convert_with(&syls, &[(1, 1, "美".to_string())], &[]).into_iter().map(|c| c.word).collect();
+        assert_eq!(out, "我美天");
     }
 
     #[test]

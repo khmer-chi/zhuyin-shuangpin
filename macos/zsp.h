@@ -15,5 +15,8 @@ char *zsp_session_candidates(const ZspSession *s, uint32_t limit);
 char *zsp_session_select(ZspSession *s, uint32_t index);
 char *zsp_session_commit(ZspSession *s);
 char *zsp_session_commit_raw(ZspSession *s);
+int32_t zsp_session_move(ZspSession *s, int32_t delta);
+int32_t zsp_session_focus(const ZspSession *s, uint32_t *start, uint32_t *len);
+int32_t zsp_session_forget(ZspSession *s, uint32_t index);
 int32_t zsp_is_tone_key(uint32_t key);
 void zsp_string_free(char *p);

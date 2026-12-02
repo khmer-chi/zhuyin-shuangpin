@@ -14,22 +14,70 @@ private func take(_ p: UnsafeMutablePointer<CChar>?) -> String? {
     return String(cString: p)
 }
 
+/// English mode (toggled by a single Shift tap); shared by every client.
+private var englishMode = false
+
 @objc(ZSPInputController)
 class ZSPInputController: IMKInputController {
     private let session = zsp_session_new()
     private var candidates: [String] = []
+    /// Shift is down and no other key has been pressed since: releasing it is a tap.
+    private var shiftTap = false
+    /// The user moved the candidate highlight with ↑/↓, so Space picks it.
+    private var movedSelection = false
 
     deinit { zsp_session_free(session) }
 
     private var composing: Bool { zsp_session_is_composing(session) != 0 }
 
     override func recognizedEvents(_ sender: Any!) -> Int {
-        Int(NSEvent.EventTypeMask.keyDown.rawValue)
+        Int(NSEvent.EventTypeMask.keyDown.rawValue | NSEvent.EventTypeMask.flagsChanged.rawValue)
     }
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
-        guard let event, event.type == .keyDown, let client = sender as? IMKTextInput else { return false }
+        guard let event, let client = sender as? IMKTextInput else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+
+        if event.type == .flagsChanged {
+            let modifiers = flags.subtracting([.capsLock, .numericPad, .function])
+            if event.keyCode == 56 || event.keyCode == 60 {  // left / right Shift
+                if modifiers == .shift {
+                    shiftTap = true  // pressed alone
+                } else if modifiers.isEmpty && shiftTap {
+                    shiftTap = false  // released with nothing in between: toggle
+                    englishMode.toggle()
+                    if englishMode && composing { commit(client) }
+                } else {
+                    shiftTap = false
+                }
+            } else {
+                shiftTap = false
+            }
+            if flags.contains(.capsLock) && composing { commit(client) }
+            return false
+        }
+        guard event.type == .keyDown else { return false }
+        shiftTap = false
+
+        // Caps Lock: English, lowercase unless Shift is held.
+        if flags.contains(.capsLock) {
+            if composing { commit(client) }
+            guard !flags.contains(.command), !flags.contains(.control), !flags.contains(.option),
+                  let raw = event.charactersIgnoringModifiers, raw.count == 1,
+                  raw.unicodeScalars.allSatisfy({ CharacterSet.letters.contains($0) && $0.isASCII }) else { return false }
+            insert(flags.contains(.shift) ? raw.uppercased() : raw.lowercased(), client)
+            return true
+        }
+
+        if englishMode { return false }
+
+        // Option + digit while composing: forget the learned candidate at that position.
+        if flags.contains(.option), !flags.contains(.command), !flags.contains(.control), composing,
+           let d = event.charactersIgnoringModifiers.flatMap({ Int($0) }), (1...9).contains(d) {
+            if zsp_session_forget(session, UInt32(d - 1)) != 0 { update(client) } else { NSSound.beep() }
+            return true
+        }
+
         if flags.contains(.command) || flags.contains(.control) || flags.contains(.option) {
             if composing { commit(client) }
             return false
@@ -54,13 +102,30 @@ class ZSPInputController: IMKInputController {
                 commit(client)
             }
             return true
-        case 49:  // space: commit the best conversion
+        case 49:  // space: pick the highlighted candidate after ↑/↓, else commit the best conversion
             guard composing else { return false }
-            commit(client)
+            if movedSelection, let s = candidatesWindow.selectedCandidateString()?.string,
+               let i = candidates.firstIndex(of: s) {
+                select(i, client)
+            } else {
+                commit(client)
+            }
             return true
-        case 123, 124, 125, 126:  // arrows move the candidate highlight
+        case 123, 124:  // ← → move the focus to another word of the sentence
             guard composing else { return false }
-            candidatesWindow.interpretKeyEvents([event])
+            if zsp_session_move(session, event.keyCode == 123 ? -1 : 1) != 0 { update(client) } else { NSSound.beep() }
+            return true
+        case 125, 126:  // ↓ ↑ move the candidate highlight (the panel is one row, so step it sideways)
+            guard composing else { return false }
+            let right = event.keyCode == 125
+            let arrow = String(UnicodeScalar(UInt16(right ? NSRightArrowFunctionKey : NSLeftArrowFunctionKey))!)
+            if let step = NSEvent.keyEvent(with: .keyDown, location: event.locationInWindow, modifierFlags: [],
+                                           timestamp: event.timestamp, windowNumber: event.windowNumber,
+                                           context: nil, characters: arrow, charactersIgnoringModifiers: arrow,
+                                           isARepeat: event.isARepeat, keyCode: right ? 124 : 123) {
+                candidatesWindow.interpretKeyEvents([step])
+                movedSelection = true
+            }
             return true
         default:
             break
@@ -105,8 +170,14 @@ class ZSPInputController: IMKInputController {
     }
 
     private func update(_ client: IMKTextInput) {
+        movedSelection = false
         let pre = take(zsp_session_preedit(session)) ?? ""
-        let marked = NSAttributedString(string: pre, attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue])
+        let marked = NSMutableAttributedString(string: pre, attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue])
+        var start: UInt32 = 0, len: UInt32 = 0
+        if zsp_session_focus(session, &start, &len) != 0, Int(start + len) <= pre.utf16.count, len > 0 {
+            marked.addAttribute(.underlineStyle, value: NSUnderlineStyle.thick.rawValue,
+                                range: NSRange(location: Int(start), length: Int(len)))
+        }
         client.setMarkedText(marked, selectionRange: NSRange(location: pre.utf16.count, length: 0), replacementRange: noRange)
         candidates = pre.isEmpty ? [] : (take(zsp_session_candidates(session, 9)) ?? "")
             .split(separator: "\n").map(String.init)
@@ -119,6 +190,7 @@ class ZSPInputController: IMKInputController {
     }
 
     private func insert(_ text: String, _ client: IMKTextInput) {
+        movedSelection = false
         client.insertText(text, replacementRange: noRange)
         candidates = []
         candidatesWindow.hide()
