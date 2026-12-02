@@ -24,4 +24,6 @@ int32_t zsp_is_tone_key(uint32_t key);
 int32_t zsp_set_scheme(const char *id);   // preset id or "custom"; saved to settings.json; 1 = ok
 char *zsp_current_scheme(void);
 char *zsp_schemes(void);                  // "id\tname" per line
+int32_t zsp_tone_digits(void);            // 1 = plain digits type tones, Shift+digit picks; 0 = the reverse (default)
+void zsp_set_tone_digits(int32_t on);
 void zsp_string_free(char *p);

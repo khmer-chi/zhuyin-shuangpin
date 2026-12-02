@@ -17,6 +17,8 @@ pub const SCHEMES: &[(&str, &str)] =
 pub struct Store {
     pub engine: Engine,
     pub scheme_id: String,
+    /// 數字鍵打聲調 (settings.json "digits": "tone")
+    pub tone_digits: bool,
     user_dir: PathBuf,
     user_mtime: Option<SystemTime>,
     settings_mtime: Option<SystemTime>,
@@ -33,6 +35,14 @@ fn read_scheme_id(user_dir: &Path) -> String {
         .and_then(|v| v.get("scheme")?.as_str().map(str::to_string))
         .filter(|id| zsp_core::preset(id).is_some())
         .unwrap_or_else(|| "ziranma".into())
+}
+
+fn read_tone_digits(user_dir: &Path) -> bool {
+    std::fs::read_to_string(user_dir.join("settings.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("digits")?.as_str().map(|d| d == "tone"))
+        .unwrap_or(false)
 }
 
 fn compile(id: &str) -> Scheme {
@@ -61,6 +71,7 @@ impl Store {
         Ok(Store {
             engine,
             scheme_id,
+            tone_digits: read_tone_digits(&user_dir),
             user_mtime: mtime(&user_path),
             settings_mtime: mtime(&user_dir.join("settings.json")),
             user_dir,
@@ -72,6 +83,7 @@ impl Store {
         let settings = self.user_dir.join("settings.json");
         if mtime(&settings) != self.settings_mtime {
             self.settings_mtime = mtime(&settings);
+            self.tone_digits = read_tone_digits(&self.user_dir);
             let id = read_scheme_id(&self.user_dir);
             if id != self.scheme_id {
                 self.engine.scheme = compile(&id);
@@ -92,11 +104,25 @@ impl Store {
         }
         self.engine.scheme = compile(id);
         self.scheme_id = id.to_string();
+        self.save_settings();
+        true
+    }
+
+    /// 數字鍵打聲調 on or off; remembered.
+    pub fn set_tone_digits(&mut self, on: bool) {
+        self.tone_digits = on;
+        self.save_settings();
+    }
+
+    fn save_settings(&mut self) {
         let path = self.user_dir.join("settings.json");
-        if self.write(&path, &serde_json::json!({ "scheme": id }).to_string()) {
+        let json = serde_json::json!({
+            "scheme": self.scheme_id,
+            "digits": if self.tone_digits { "tone" } else { "select" },
+        });
+        if self.write(&path, &json.to_string()) {
             self.settings_mtime = mtime(&path);
         }
-        true
     }
 
     /// Save the learned words.
@@ -136,6 +162,10 @@ mod tests {
         s.save_user();
         let again = Store::load(&[], dir.clone()).unwrap();
         assert_eq!(again.scheme_id, "xiaohe");
+        assert!(!again.tone_digits);
+        s.set_tone_digits(true);
+        let again = Store::load(&[], dir.clone()).unwrap();
+        assert_eq!((again.scheme_id.as_str(), again.tone_digits), ("xiaohe", true));
         assert!(dir.join("user.json").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }

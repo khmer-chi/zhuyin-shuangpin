@@ -166,6 +166,8 @@ pub struct Controller {
     moved: bool,
     /// Shift is down and nothing else was pressed since
     shift_tap: bool,
+    /// 數字鍵打聲調: plain digits type tones and Shift + digit picks
+    pub tone_digits: bool,
 }
 
 impl Controller {
@@ -342,11 +344,16 @@ impl Controller {
             }
             Key::Digit(d) if composing => {
                 let c = (b'0' + d) as char;
-                if m.shift {
-                    // Shift + digit = tone
+                if m.shift != self.tone_digits {
+                    // Shift + digit = tone (plain digit with 數字鍵打聲調)
                     return if self.session.input(e, c) {
                         self.refresh(e);
                         Outcome::eaten()
+                    } else if self.tone_digits {
+                        // not a tone here: send the sentence, then the digit
+                        let mut o = self.commit(e);
+                        o.commit.push(c);
+                        o
                     } else {
                         Outcome { eaten: true, beep: true, ..Default::default() }
                     };
@@ -662,6 +669,22 @@ mod tests {
         let before = c.focus(&e);
         assert!(c.key_down(&mut e, Key::Tab, NONE).eaten);
         assert_ne!(c.focus(&e), before);
+    }
+
+    #[test]
+    fn tone_digits_swaps_digit_roles() {
+        let (mut e, mut c) = (engine(), Controller { tone_digits: true, ..Controller::new() });
+        typ(&mut c, &mut e, "vs");
+        // plain 4 is the tone: 重
+        let o = c.key_down(&mut e, Key::Digit(4), NONE);
+        assert!(o.eaten && o.commit.is_empty());
+        assert_eq!(c.preedit(&e), "重");
+        // a second tone is not possible: commit, then the digit
+        assert_eq!(c.key_down(&mut e, Key::Digit(3), NONE).commit, "重3");
+        // Shift + digit picks
+        typ(&mut c, &mut e, "vs");
+        let first = c.page_candidates()[0].clone();
+        assert_eq!(c.key_down(&mut e, Key::Digit(1), SHIFT).commit, first);
     }
 
     #[test]

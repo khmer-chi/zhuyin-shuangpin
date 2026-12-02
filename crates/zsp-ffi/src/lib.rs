@@ -14,6 +14,8 @@ struct Global {
     dir: PathBuf,
     /// preset id, or "custom" for the data dir's scheme.json
     scheme_id: String,
+    /// plain digits type tones (Shift + digit picks); default: digits pick
+    tone_digits: bool,
 }
 
 const CUSTOM: &str = "custom";
@@ -22,6 +24,23 @@ const CUSTOM: &str = "custom";
 fn settings_scheme(text: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(text).ok()?;
     v.get("scheme")?.as_str().map(String::from)
+}
+
+/// "digits": "tone" in settings.json: plain digits type tones.
+fn settings_tone_digits(text: &str) -> bool {
+    let v: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    v.get("digits").and_then(|c| c.as_str()) == Some("tone")
+}
+
+fn save_settings(g: &Global) {
+    let json = serde_json::json!({
+        "scheme": g.scheme_id,
+        "digits": if g.tone_digits { "tone" } else { "select" },
+    })
+    .to_string();
+    if let Err(e) = std::fs::write(g.dir.join("settings.json"), json) {
+        eprintln!("zsp: settings.json: {e}");
+    }
 }
 
 /// Scheme config for `id` (a preset id or "custom").
@@ -77,7 +96,8 @@ fn load(res: &Path, dir: &Path) -> Result<Global, String> {
     } else if let Some(t) = read_res("static_lm.arpa") {
         engine = engine.with_lm(Bigram::from_arpa(&t)?);
     }
-    Ok(Global { engine, user_path, dir: dir.to_path_buf(), scheme_id })
+    let tone_digits = settings_tone_digits(&std::fs::read_to_string(dir.join("settings.json")).unwrap_or_default());
+    Ok(Global { engine, user_path, dir: dir.to_path_buf(), scheme_id, tone_digits })
 }
 
 fn init(res: &Path, dir: &Path) -> i32 {
@@ -143,10 +163,7 @@ pub unsafe extern "C" fn zsp_set_scheme(id: *const c_char) -> i32 {
         Ok(cfg) => {
             g.engine.scheme = Scheme::compile(&cfg).0;
             g.scheme_id = id.to_string();
-            let json = serde_json::json!({ "scheme": id }).to_string();
-            if let Err(e) = std::fs::write(g.dir.join("settings.json"), json) {
-                eprintln!("zsp: settings.json: {e}");
-            }
+            save_settings(g);
             1
         }
         Err(e) => {
@@ -155,6 +172,21 @@ pub unsafe extern "C" fn zsp_set_scheme(id: *const c_char) -> i32 {
         }
     })
     .unwrap_or(0)
+}
+
+/// 1 if plain digits type tones (Shift + digit picks a candidate), 0 if digits pick (default).
+#[no_mangle]
+pub extern "C" fn zsp_tone_digits() -> i32 {
+    with(|g| g.tone_digits as i32).unwrap_or(0)
+}
+
+/// Set whether plain digits type tones, and save it.
+#[no_mangle]
+pub extern "C" fn zsp_set_tone_digits(on: i32) {
+    with(|g| {
+        g.tone_digits = on != 0;
+        save_settings(g);
+    });
 }
 
 /// Id of the active scheme.
@@ -356,6 +388,9 @@ mod tests {
     fn reads_settings() {
         assert_eq!(settings_scheme(r#"{"scheme":"xiaohe"}"#).as_deref(), Some("xiaohe"));
         assert_eq!(settings_scheme("{}"), None);
+        assert!(!settings_tone_digits(""));
+        assert!(!settings_tone_digits(r#"{"scheme":"xiaohe"}"#));
+        assert!(settings_tone_digits(r#"{"scheme":"xiaohe","digits":"tone"}"#));
         assert_eq!(settings_scheme("not json"), None);
     }
 

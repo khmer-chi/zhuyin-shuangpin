@@ -65,6 +65,7 @@ impl TextService {
     fn run(&self, f: impl FnOnce(&mut Controller, &mut zsp_core::Engine) -> Outcome) -> Result<(Outcome, View)> {
         let mut st = self.state()?;
         let mut store = store();
+        st.ctl.tone_digits = store.tone_digits;
         let o = f(&mut st.ctl, &mut store.engine);
         if o.learned {
             store.save_user();

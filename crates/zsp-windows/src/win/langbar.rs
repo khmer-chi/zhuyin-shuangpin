@@ -17,6 +17,8 @@ use crate::store::SCHEMES;
 
 const SINK_COOKIE: u32 = 1;
 const MENU_TOGGLE: u32 = 100;
+const MENU_TONE_DIGITS: u32 = 101;
+const TONE_DIGITS_LABEL: &str = "數字鍵打聲調（Shift＋數字選字）";
 
 #[implement(ITfLangBarItemButton, ITfSource)]
 pub struct LangBarButton {
@@ -51,6 +53,12 @@ impl LangBarButton {
         if id == MENU_TOGGLE {
             return toggle_mode(&self.svc, None, false);
         }
+        if id == MENU_TONE_DIGITS {
+            let mut s = store();
+            let on = !s.tone_digits;
+            s.set_tone_digits(on);
+            return Ok(());
+        }
         if let Some((scheme, _)) = (id as usize).checked_sub(1).and_then(|i| SCHEMES.get(i)) {
             store().set_scheme(scheme);
         }
@@ -59,13 +67,19 @@ impl LangBarButton {
 
     /// Right-click menu on the taskbar button (Windows 8+ calls OnClick, not InitMenu).
     fn popup_menu(&self, pt: &POINT) -> Result<()> {
-        let current = store().scheme_id.clone();
+        let (current, tone_digits) = {
+            let s = store();
+            (s.scheme_id.clone(), s.tone_digits)
+        };
         unsafe {
             let menu = CreatePopupMenu()?;
             for (i, (id, name)) in SCHEMES.iter().enumerate() {
                 let check = if *id == current { MF_CHECKED } else { MF_UNCHECKED };
                 AppendMenuW(menu, MF_STRING | check, i + 1, &HSTRING::from(*name))?;
             }
+            AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
+            let check = if tone_digits { MF_CHECKED } else { MF_UNCHECKED };
+            AppendMenuW(menu, MF_STRING | check, MENU_TONE_DIGITS as usize, &HSTRING::from(TONE_DIGITS_LABEL))?;
             AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
             AppendMenuW(menu, MF_STRING, MENU_TOGGLE as usize, &HSTRING::from("中／英切換（Shift）"))?;
             let owner = candwin::owner();
@@ -133,8 +147,20 @@ impl ITfLangBarItemButton_Impl for LangBarButton_Impl {
     /// Menu for the classic floating language bar.
     fn InitMenu(&self, menu: Option<&ITfMenu>) -> Result<()> {
         let menu = menu.ok_or(E_INVALIDARG)?;
-        let current = store().scheme_id.clone();
+        let (current, tone_digits) = {
+            let s = store();
+            (s.scheme_id.clone(), s.tone_digits)
+        };
         unsafe {
+            menu.AddMenuItem(
+                MENU_TONE_DIGITS,
+                if tone_digits { TF_LBMENUF_CHECKED } else { 0 },
+                HBITMAP::default(),
+                HBITMAP::default(),
+                &utf16(TONE_DIGITS_LABEL),
+                std::ptr::null_mut(),
+            )?;
+            menu.AddMenuItem(0, TF_LBMENUF_SEPARATOR, HBITMAP::default(), HBITMAP::default(), &[], std::ptr::null_mut())?;
             for (i, (id, name)) in SCHEMES.iter().enumerate() {
                 let flags = if *id == current { TF_LBMENUF_CHECKED } else { 0 };
                 menu.AddMenuItem(

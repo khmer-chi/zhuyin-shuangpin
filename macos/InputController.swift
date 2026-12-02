@@ -1,6 +1,8 @@
 import Cocoa
 import InputMethodKit
 
+/// Top-row digit keys by key code (Shift changes the characters, not the key code).
+private let digitKeys: [UInt16: Int] = [29: 0, 18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9]
 private let noRange = NSRange(location: NSNotFound, length: NSNotFound)
 private let fullWidth: [Character: String] = [
     ",": "，", ".": "。", "?": "？", "!": "！", ":": "：", ";": "；", "(": "（", ")": "）",
@@ -139,11 +141,20 @@ class ZSPInputController: IMKInputController {
               let scalar = chars.unicodeScalars.first else { return composing }
         let c = Character(scalar)
 
-        // Digits while composing: Shift + digit = tone, plain digit = pick a candidate.
-        if composing, let base = event.charactersIgnoringModifiers?.unicodeScalars.first,
-           let d = Int(String(base)) {
-            if flags.contains(.shift) {
-                if zsp_session_input(session, base.value) != 0 { update(client) } else { NSSound.beep() }
+        // Digits while composing: Shift + digit = tone, plain digit = pick a candidate
+        // (the other way round with 數字鍵打聲調 on).
+        if composing, let d = digitKeys[event.keyCode], let base = String(d).unicodeScalars.first {
+            let toneDigits = zsp_tone_digits() != 0
+            if flags.contains(.shift) != toneDigits {
+                if zsp_session_input(session, base.value) != 0 {
+                    update(client)
+                } else if toneDigits {
+                    // not a tone here (e.g. one was typed already): send the sentence, then the digit
+                    commit(client)
+                    return false
+                } else {
+                    NSSound.beep()
+                }
                 return true
             }
             if !candidates.isEmpty {
@@ -243,6 +254,11 @@ class ZSPInputController: IMKInputController {
             menu.addItem(item)
         }
         menu.addItem(.separator())
+        let tones = NSMenuItem(title: "數字鍵打聲調（Shift＋數字選字）", action: #selector(toggleToneDigits(_:)), keyEquivalent: "")
+        tones.target = self
+        tones.state = zsp_tone_digits() != 0 ? .on : .off
+        menu.addItem(tones)
+        menu.addItem(.separator())
         let open = NSMenuItem(title: "打開資料夾", action: #selector(openDataFolder(_:)), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
@@ -260,6 +276,10 @@ class ZSPInputController: IMKInputController {
         if composing, let client = self.client() { commit(client) }
         zsp_session_cancel(session)
         if zsp_set_scheme(id) == 0 { NSSound.beep() }
+    }
+
+    @objc func toggleToneDigits(_ sender: Any?) {
+        zsp_set_tone_digits(zsp_tone_digits() != 0 ? 0 : 1)
     }
 
     @objc func openDataFolder(_ sender: Any?) {
