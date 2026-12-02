@@ -73,6 +73,16 @@ final class KeyCap: UIControl {
     }
 
     /// Letter key in Chinese mode.
+    /// One Zhuyin symbol (or tone mark) per key, as on a phone Zhuyin keyboard.
+    func setSymbol(_ sym: String, initial: Bool, tone: Bool) {
+        corner.text = ""
+        sub.text = ""
+        main.text = sym
+        main.font = .systemFont(ofSize: tone ? 26 : 21, weight: initial ? .semibold : .regular)
+        main.textColor = tone ? Palette.ink : initial ? Palette.initial : Palette.final
+        accessibilityLabel = sym
+    }
+
     func setZhuyin(letter: Character, labels: KeyLabels) {
         corner.text = String(letter).uppercased()
         if labels.initials.isEmpty {
@@ -157,7 +167,7 @@ final class KeyboardView: UIView {
         if zhuyinLayout {
             // like a Zhuyin keyboard; in English the digit row stays so the height doesn't jump
             return logic.chinese
-                ? [Array("1234567890-"), Array("qwertyuiop"), Array("asdfghjkl;"), Array("zxcvbnm,./")]
+                ? [Array("1234567890-"), Array("qwertyuiop，"), Array("asdfghjkl;。"), Array("zxcvbnm,./")]
                 : [Array("1234567890"), Array("qwertyuiop"), Array("asdfghjkl"), Array("zxcvbnm")]
         }
         var rows: [[Character]] = [Array("qwertyuiop"), Array("asdfghjkl"), Array("zxcvbnm")]
@@ -230,7 +240,11 @@ final class KeyboardView: UIView {
         for cap in keys.flatMap({ $0 }) {
             switch cap.action {
             case .char(let c):
-                if logic.layer == .letters && logic.chinese && (c.isLetter || labels[c] != nil) {
+                if logic.layer == .letters && logic.chinese && zhuyinLayout, let l = labels[c],
+                   l.initials.count + l.finals.count == 1 {
+                    let sym = (l.initials + l.finals)[0]
+                    cap.setSymbol(sym, initial: !l.initials.isEmpty, tone: "ˉˊˇˋ˙".contains(sym))
+                } else if logic.layer == .letters && logic.chinese && (c.isLetter || labels[c] != nil) {
                     cap.setZhuyin(letter: c, labels: labels[c] ?? KeyLabels())
                 } else if c.isLetter {
                     cap.setPlain(logic.shift ? c.uppercased() : String(c))

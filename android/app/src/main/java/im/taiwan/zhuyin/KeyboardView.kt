@@ -63,7 +63,7 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
 
     private val dp = resources.displayMetrics.density
     private val sp = resources.displayMetrics.scaledDensity
-    private val rowHeight = 56 * dp
+    private val rowHeight get() = (if (zhuyinGrid) 52 else 56) * dp
     private val toneRowHeight = 40 * dp
     private fun heightOf(row: List<KeyDef>) = if (row.firstOrNull()?.kind == Kind.TONE) toneRowHeight else rowHeight
     private val gap = 5 * dp
@@ -87,9 +87,27 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
         invalidate()
     }
 
+    /** 注音 layout (symbols on the digits): drawn as a phone Zhuyin keyboard, 11 aligned columns */
+    private val zhuyinGrid get() = !english && !symbols && labels.containsKey("1")
+
     private fun letterRows(): List<List<KeyDef>> {
         val used = labels.keys
         fun chars(s: String) = s.map { KeyDef(Kind.CHAR, it.toString()) }
+        if (zhuyinGrid) {
+            return listOf(
+                chars("1234567890-"),
+                chars("qwertyuiop") + KeyDef(Kind.TEXT, "，"),
+                chars("asdfghjkl;") + KeyDef(Kind.TEXT, "。"),
+                chars("zxcvbnm,./") + KeyDef(Kind.DEL, label = "⌫"),
+                listOf(
+                    KeyDef(Kind.SYMBOLS, label = "?123", weight = 1.5f),
+                    KeyDef(Kind.GLOBE, label = "🌐", weight = 1.2f),
+                    KeyDef(Kind.MODE, label = "中", weight = 1.3f),
+                    KeyDef(Kind.SPACE, label = "空白", weight = 5f),
+                    KeyDef(Kind.ENTER, label = "⏎", weight = 2f),
+                ),
+            )
+        }
         val out = mutableListOf<List<KeyDef>>()
         if (!english && used.any { it.length == 1 && it[0].isDigit() }) {
             out += chars("1234567890" + if ("-" in used) "-" else "")
@@ -189,6 +207,23 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
             } else {
                 c.drawText(k.label, cx, r.centerY() + text.textSize * 0.35f, text)
             }
+            return
+        }
+        val (ini0, fin0) = lab
+        if (zhuyinGrid && !ini0.contains(' ') && !fin0.contains(' ') && (ini0.isEmpty() || fin0.isEmpty())) {
+            // one symbol per key: just the symbol, big and centred (tones in ink)
+            val sym = ini0.ifEmpty { fin0 }
+            val tone = sym in "ˉˊˇˋ˙"
+            text.textAlign = Paint.Align.CENTER
+            text.typeface = if (ini0.isNotEmpty()) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            text.color = when {
+                tone -> if (composing) p.ink else p.muted
+                ini0.isNotEmpty() -> p.initial
+                else -> p.final
+            }
+            text.textSize = (if (tone) 30 else 21) * sp
+            text.getTextBounds(sym, 0, sym.length, bounds)
+            c.drawText(sym, cx, r.centerY() - bounds.exactCenterY(), text)
             return
         }
         // letter in the corner, initial(s) big in the middle, finals small below
