@@ -7,3 +7,4 @@ user.json
 art/**/*.log
 art/**/chk*.png
 /.wrangler
+/.claude
