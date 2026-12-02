@@ -6,7 +6,7 @@ use std::ffi::{c_char, CStr, CString};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use zsp_core::{Bigram, Dictionary, Engine, Scheme, SchemeConfig, Session, UserDict};
+use zsp_core::{Bigram, Dictionary, Drill, Engine, Press, Scheme, SchemeConfig, Session, UserDict};
 
 struct Global {
     engine: Engine,
@@ -192,6 +192,53 @@ pub extern "C" fn zsp_is_scheme_key(key: u32) -> i32 {
 #[no_mangle]
 pub extern "C" fn zsp_digit_keys() -> i32 {
     with(|g| (g.tone_digits || g.engine.scheme.uses_key('1')) as i32).unwrap_or(0)
+}
+
+/// The typing-practice word in progress (練習打字), checked against the active scheme.
+static DRILL: Mutex<Option<Drill>> = Mutex::new(None);
+
+/// Start a practice word: `text` (Han) with its `reading` (Zhuyin, syllables separated by
+/// spaces). Returns "han\tzhuyin\tkeys" per character, or NULL if the scheme can't type it.
+/// Free with `zsp_string_free`.
+///
+/// # Safety
+/// Both arguments must be valid NUL-terminated UTF-8 strings.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_drill_start(text: *const c_char, reading: *const c_char) -> *mut c_char {
+    if text.is_null() || reading.is_null() {
+        return std::ptr::null_mut();
+    }
+    let (Ok(t), Ok(r)) = (CStr::from_ptr(text).to_str(), CStr::from_ptr(reading).to_str()) else {
+        return std::ptr::null_mut();
+    };
+    let d = with(|g| Drill::new(&g.engine.scheme, t, r)).flatten();
+    let lines = d.as_ref().map(|d| {
+        d.syllables.iter().map(|s| format!("{}\t{}\t{}", s.han, s.zhuyin, s.codes[0])).collect::<Vec<_>>().join("\n")
+    });
+    *DRILL.lock().unwrap_or_else(|e| e.into_inner()) = d;
+    lines.map(out).unwrap_or(std::ptr::null_mut())
+}
+
+/// A key in the practice word: 0 ignored, 1 right, 2 character done, 3 word done; a wrong
+/// key returns minus the wanted key's code point.
+#[no_mangle]
+pub extern "C" fn zsp_drill_press(key: u32) -> i32 {
+    let Some(c) = char::from_u32(key) else { return 0 };
+    let mut drill = DRILL.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(d) = drill.as_mut() else { return 0 };
+    match with(|g| d.press(&g.engine.scheme, c)) {
+        Some(Press::Right) => 1,
+        Some(Press::CharDone) => 2,
+        Some(Press::WordDone) => 3,
+        Some(Press::Wrong(want)) => -(want as i32),
+        _ => 0,
+    }
+}
+
+/// The next key to press in the practice word (0 if none).
+#[no_mangle]
+pub extern "C" fn zsp_drill_expected() -> u32 {
+    DRILL.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|d| d.expected()).map(|c| c as u32).unwrap_or(0)
 }
 
 /// Set whether plain digits type tones, and save it.

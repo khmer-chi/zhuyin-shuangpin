@@ -148,3 +148,23 @@ pub extern "system" fn Java_im_taiwan_zhuyin_Native_keyLabels(mut env: JNIEnv, _
     let s = crate::key_labels(&id);
     jstr(&mut env, &s)
 }
+
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_drillStart(mut env: JNIEnv, _: JClass, text: JString, reading: JString) -> jstring {
+    let (text, reading) = (rstr(&mut env, &text), rstr(&mut env, &reading));
+    match with(|i| i.drill_start(&text, &reading)).flatten() {
+        Some(s) => jstr(&mut env, &s),
+        None => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_drillPress(_: JNIEnv, _: JClass, key: jint) -> jint {
+    let Some(c) = char::from_u32(key as u32) else { return 0 };
+    with(|i| i.drill_press(c)).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_drillExpected(_: JNIEnv, _: JClass) -> jint {
+    with(|i| i.drill_expected() as jint).unwrap_or(0)
+}

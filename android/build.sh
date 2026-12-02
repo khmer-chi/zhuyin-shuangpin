@@ -24,6 +24,7 @@ ANDROID_NDK_HOME="$NDK" cargo ndk -t arm64-v8a -t x86_64 -P 26 \
 echo "== dictionaries"
 mkdir -p "$HERE/app/src/main/assets"
 cp "$DATA/dict.bin" "$DATA/lm.bin" "$HERE/app/src/main/assets/"
+cp "$ROOT/site/public/data/practice.json" "$HERE/app/src/main/assets/"
 
 echo "== APK"
 [ -f "$HERE/local.properties" ] || echo "sdk.dir=$SDK" > "$HERE/local.properties"

@@ -15,6 +15,8 @@ enum Palette {
     static let initial = dyn(0xC8402C, 0xFF7A61)   // vermilion: 聲母
     static let final = dyn(0x2F6FB0, 0x7FB6F0)     // blue: 韻母
     static let bar = dyn(0xD3D5DB, 0x2B2B2D)
+    static let right = dyn(0xBFE3C4, 0x2E6B3A)     // practice: the key to press
+    static let wrong = dyn(0xF4B9AE, 0x8A3326)     // practice: the key just pressed wrongly
 }
 
 extension UIColor {
@@ -31,7 +33,10 @@ final class KeyCap: UIControl {
     private let main = UILabel()
     private let sub = UILabel()
     private let face = UIView()
-    var isSpecial = false { didSet { face.backgroundColor = isSpecial ? Palette.special : Palette.key } }
+    var isSpecial = false { didSet { paintFace() } }
+    /// Practice highlight over the normal key colour.
+    var mark: UIColor? { didSet { paintFace() } }
+    private func paintFace() { face.backgroundColor = mark ?? (isSpecial ? Palette.special : Palette.key) }
 
     init(action: KeyAction) {
         self.action = action
@@ -122,6 +127,15 @@ final class KeyboardView: UIView {
     private(set) var globeKey: KeyCap?
     weak var globeTarget: UIInputViewController?
     var showsGlobe = true { didSet { if showsGlobe != oldValue { rebuild() } } }
+    /// Gets every key first; return true to swallow it (the practice screen).
+    var onKey: ((KeyAction) -> Bool)?
+    /// Keys to highlight (practice): key character → colour; " " is the space bar.
+    var marks: [Character: UIColor] = [:] { didSet { paintMarks() } }
+    /// Text shown in the candidate bar while there are no candidates.
+    var hintText: String {
+        get { hint.text ?? "" }
+        set { hint.text = newValue }
+    }
 
     private let bar = UIScrollView()
     private let barStack = UIStackView()
@@ -231,7 +245,18 @@ final class KeyboardView: UIView {
             }
         }
         refresh()
+        paintMarks()
         setNeedsLayout()
+    }
+
+    private func paintMarks() {
+        for cap in keys.flatMap({ $0 }) {
+            switch cap.action {
+            case .char(let c): cap.mark = marks[c]
+            case .space: cap.mark = marks[" "]
+            default: cap.mark = nil
+            }
+        }
     }
 
     /// Redraw labels and candidates.
@@ -334,6 +359,7 @@ final class KeyboardView: UIView {
 
     @objc private func keyUp(_ sender: KeyCap) {
         if sender.action == .backspace { return } // handled on touch down
+        if onKey?(sender.action) == true { return }
         let before = (logic.layer, logic.chinese)
         logic.tap(sender.action)
         if before != (logic.layer, logic.chinese) { rebuild() }
@@ -344,6 +370,7 @@ final class KeyboardView: UIView {
     }
 
     @objc private func backspaceDown() {
+        if onKey?(.backspace) == true { return }
         logic.tap(.backspace)
         repeatTimer?.invalidate()
         repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: false) { [weak self] _ in

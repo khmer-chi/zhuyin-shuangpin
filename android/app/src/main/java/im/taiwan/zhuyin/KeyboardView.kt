@@ -30,6 +30,9 @@ class Palette(night: Boolean) {
     val muted = if (night) 0xFF8F897D.toInt() else 0xFF8A8478.toInt()
     val initial = if (night) 0xFFF07A62.toInt() else 0xFFC8402C.toInt()
     val final = if (night) 0xFF86B6EA.toInt() else 0xFF2F6AAE.toInt()
+    /** practice: key to press / wrong key */
+    val right = if (night) 0xFF2E5A3A.toInt() else 0xFFCDE8C8.toInt()
+    val wrong = if (night) 0xFF6A2A22.toInt() else 0xFFF4C7BE.toInt()
     /** shade behind the word being fixed in the composing text */
     val focus = if (night) 0x66F07A62 else 0x40C8402C
 
@@ -51,6 +54,12 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
     /** show the ˉ ˊ ˇ ˋ ˙ row (schemes whose tones are on 1–5) */
     var showTones = true
         set(v) { field = v; relayout() }
+    /** practice: the key to press (green) and a wrong key just pressed (red) */
+    var hintKey: String? = null
+        set(v) { field = v; invalidate() }
+    var wrongKey: String? = null
+        set(v) { field = v; invalidate() }
+
     /** tone keys only do something while a syllable is being typed */
     var composing = false
         set(v) { if (v != field) { field = v; invalidate() } }
@@ -183,6 +192,8 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
         fill.color = p.shadow
         c.drawRoundRect(RectF(r.left, r.top + 1.5f * dp, r.right, r.bottom + 1.5f * dp), radius, radius, fill)
         fill.color = when {
+            k.kind == Kind.CHAR && k.value == wrongKey -> p.wrong
+            k.kind == Kind.CHAR && k.value == hintKey -> p.right
             pressed === k -> p.keyDown
             k.kind == Kind.CHAR || k.kind == Kind.TEXT || k.kind == Kind.SPACE -> p.key
             else -> p.keyFn

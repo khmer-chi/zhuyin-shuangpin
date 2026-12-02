@@ -6,3 +6,4 @@ local.properties
 .idea/
 app/src/main/assets/*.bin
 app/src/main/jniLibs/
+app/src/main/assets/practice.json

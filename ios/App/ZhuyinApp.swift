@@ -11,7 +11,7 @@ struct ZhuyinApp: App {
     }
 }
 
-enum Tab: String { case start, scheme, preview, about }
+enum Tab: String { case start, scheme, preview, practice, about }
 
 struct RootView: View {
     @State private var tab: Tab = {
@@ -26,6 +26,7 @@ struct RootView: View {
             StartView().tabItem { Label("開始使用", systemImage: "keyboard") }.tag(Tab.start)
             SchemeView().tabItem { Label("鍵位", systemImage: "square.grid.3x3") }.tag(Tab.scheme)
             PreviewScreen().tabItem { Label("試打", systemImage: "character.cursor.ibeam") }.tag(Tab.preview)
+            PracticeScreen().tabItem { Label("練習", systemImage: "graduationcap") }.tag(Tab.practice)
             AboutView().tabItem { Label("關於", systemImage: "info.circle") }.tag(Tab.about)
         }
         .tint(Color(Palette.initial))

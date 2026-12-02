@@ -28,6 +28,8 @@ targets:
       - path: ../schemes
         buildPhase: resources
         includes: ["ziranma.json", "xiaohe.json", "mspy.json", "zhuyin.json"]
+      - path: ../site/public/data/practice.json
+        buildPhase: resources
     dependencies:
       - target: ZhuyinKeyboard
       - framework: build/ZspFFI.xcframework

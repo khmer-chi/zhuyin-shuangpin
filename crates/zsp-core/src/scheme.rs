@@ -333,6 +333,20 @@ impl Scheme {
         Ok(out)
     }
 
+    /// Every key sequence that types this toneless syllable (the canonical one first).
+    pub fn codes_for(&self, zhuyin: &str) -> Vec<String> {
+        let Some(first) = self.keys_for(zhuyin) else { return Vec::new() };
+        let mut out = vec![first];
+        if self.zhuyin.is_none() {
+            let mut more: Vec<String> =
+                self.decode.iter().filter(|(_, z)| z.as_str() == zhuyin).map(|((a, b), _)| format!("{a}{b}")).collect();
+            more.sort();
+            more.retain(|c| *c != out[0]);
+            out.extend(more);
+        }
+        out
+    }
+
     /// Keys typed for a syllable (without its tone).
     pub fn key_count(&self, zhuyin: &str) -> usize {
         if self.zhuyin.is_some() { zhuyin.chars().count() } else { 2 }

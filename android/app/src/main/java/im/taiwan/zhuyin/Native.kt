@@ -33,6 +33,12 @@ object Native {
     /** "key\tinitials\tfinals" per line. */
     @JvmStatic external fun keyLabels(id: String): String
 
+    /** Start a drill word: "han\tzhuyin\tkeys" per character, or null if this scheme can't type it. */
+    @JvmStatic external fun drillStart(text: String, reading: String): String?
+    /** 0 ignored, 1 right, 2 character done, 3 word done; wrong key: minus the wanted key. */
+    @JvmStatic external fun drillPress(key: Int): Int
+    @JvmStatic external fun drillExpected(): Int
+
     @Volatile private var ready = false
 
     /** Copy dict.bin / lm.bin out of the APK (mmap needs a real file) and start the engine. */

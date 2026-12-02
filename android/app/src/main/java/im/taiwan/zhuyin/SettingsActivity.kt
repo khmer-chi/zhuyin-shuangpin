@@ -62,6 +62,8 @@ class SettingsActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         })
 
+        button("練習打字") { startActivity(Intent(this, PracticeActivity::class.java)) }
+
         heading("1. 啟用鍵盤")
         body("設定 → 系統 → 語言與輸入設定 → 螢幕小鍵盤 → 管理鍵盤 → 開啟「注音雙拼」。\n（各家手機的選單名稱略有不同）")
         button("開啟鍵盤設定") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }

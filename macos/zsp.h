@@ -28,5 +28,11 @@ int32_t zsp_tone_digits(void);            // 1 = plain digits type tones, Shift+
 void zsp_set_tone_digits(int32_t on);
 int32_t zsp_digit_keys(void);             // 1 = plain digits go to the input (tone setting, or 注音 symbols on digits)
 int32_t zsp_is_scheme_key(uint32_t key);  // 1 = the scheme types something with this key
+// 練習打字: start a word ("han\tzhuyin\tkeys" per character, NULL if this scheme can't type it;
+// free with zsp_string_free), press a key (0 ignored, 1 right, 2 character done, 3 word done,
+// negative: wrong, minus the wanted key), and the next wanted key (0 if none).
+char *zsp_drill_start(const char *text, const char *reading);
+int32_t zsp_drill_press(uint32_t key);
+uint32_t zsp_drill_expected(void);
 int32_t zsp_merge_user_file(const char *path); // merge another user.json in and save; 1 merged, 0 no file, -1 error
 void zsp_string_free(char *p);

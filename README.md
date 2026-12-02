@@ -10,6 +10,8 @@
 - `data/sample.tsv`：開發用範例詞庫，頻率是假的
 - `trial.html`：網頁試打頁
 
+Android 設定頁的「練習打字」和 iPhone App 的「練習」分頁：照字按鍵練目前的鍵位，單字、詞語、弱點三種模式；字表來自 `site/public/data/practice.json`，判定在 `crates/zsp-core/src/practice.rs`。
+
 ```
 cargo test
 cargo run --bin zsp            # 試打（自然碼）：輸入 vswf 按 Enter → 中文

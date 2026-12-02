@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use zsp_core::{Bigram, Dictionary, Engine, Scheme, SchemeConfig, Session, UserDict};
+use zsp_core::{Bigram, Dictionary, Drill, Engine, Press, Scheme, SchemeConfig, Session, UserDict};
 
 #[cfg(target_os = "android")]
 mod jni_api;
@@ -17,6 +17,8 @@ pub struct Ime {
     pub session: Session,
     user_dir: PathBuf,
     scheme_id: String,
+    /// the 練習 screen's current word
+    drill: Option<Drill>,
 }
 
 /// The scheme chosen in settings.json ({"scheme": "<id>"}), if it is a known preset.
@@ -49,7 +51,7 @@ impl Ime {
         if lm_path.exists() {
             engine = engine.with_lm(Bigram::open(&lm_path)?);
         }
-        Ok(Ime { engine, session: Session::new(), user_dir: user_dir.to_path_buf(), scheme_id })
+        Ok(Ime { engine, session: Session::new(), user_dir: user_dir.to_path_buf(), scheme_id, drill: None })
     }
 
     /// Write user.json (via a temp file, so a crash never leaves it half written).
@@ -130,6 +132,32 @@ impl Ime {
         }
     }
 
+    /// Start a drill word. Returns "han\tzhuyin\tcode" per character, or None if the
+    /// active scheme can't type it.
+    pub fn drill_start(&mut self, text: &str, reading: &str) -> Option<String> {
+        self.drill = Drill::new(&self.engine.scheme, text, reading);
+        let d = self.drill.as_ref()?;
+        Some(d.syllables.iter().map(|s| format!("{}\t{}\t{}", s.han, s.zhuyin, s.codes[0])).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// 0 ignored, 1 right, 2 character done, 3 word done; a wrong key returns minus the
+    /// wanted key's code point.
+    pub fn drill_press(&mut self, key: char) -> i32 {
+        let Some(d) = self.drill.as_mut() else { return 0 };
+        match d.press(&self.engine.scheme, key) {
+            Press::Ignored => 0,
+            Press::Right => 1,
+            Press::CharDone => 2,
+            Press::WordDone => 3,
+            Press::Wrong(want) => -(want as i32),
+        }
+    }
+
+    /// The next key to press (0 if none).
+    pub fn drill_expected(&self) -> u32 {
+        self.drill.as_ref().and_then(|d| d.expected()).map(|c| c as u32).unwrap_or(0)
+    }
+
     pub fn current_scheme(&self) -> &str {
         &self.scheme_id
     }
@@ -184,6 +212,17 @@ pub fn key_labels(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drill_round_trip() {
+        let dir = tmp();
+        let mut ime = Ime::new(&dir, &dir).unwrap();
+        assert_eq!(ime.drill_start("中", "ㄓㄨㄥ").unwrap(), "中\tㄓㄨㄥ\tvs");
+        assert_eq!(ime.drill_expected(), 'v' as u32);
+        assert_eq!(ime.drill_press('x'), -('v' as i32));
+        assert_eq!(ime.drill_press('v'), 1);
+        assert_eq!(ime.drill_press('s'), 3);
+    }
 
     #[test]
     fn key_labels_mark_zhuyin_tone_keys_only() {

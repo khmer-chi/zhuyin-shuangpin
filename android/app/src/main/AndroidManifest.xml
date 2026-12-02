@@ -19,6 +19,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".PracticeActivity"
+            android:exported="false"
+            android:label="練習打字" />
+
         <service
             android:name=".ZhuyinImeService"
             android:exported="true"
