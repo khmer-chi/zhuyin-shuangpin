@@ -2,3 +2,7 @@
 user.json
 /data/raw
 /data/generated
+
+# design scratch
+art/**/*.log
+art/**/chk*.png

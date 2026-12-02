@@ -1,0 +1,191 @@
+<title>注音雙拼圖示預覽</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=IBM+Plex+Mono:wght@500&display=swap">
+<style>
+/* Layout: one narrow column; picker grid on top, then live previews (sizes, menu bar, input menu) driven by the pick */
+:root {
+  --bg: #f4f5f8; --surface: #ffffff; --ink: #1c2030; --muted: #646a80; --line: #dde0ea;
+  --accent: #3a43a8; --accent-soft: #e6e8f8;
+  --bar: rgba(246,246,248,.92); --bar-ink: #111; --knock: #f3f3f5; --menu: #ffffffee; --menu-hi: #2f6de0;
+  --desk-a: #b9c3e6; --desk-b: #e9d4c4;
+  --font: "Noto Sans TC", "PingFang TC", "Heiti TC", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #12141c; --surface: #1b1e29; --ink: #e8eaf2; --muted: #9aa0b6; --line: #2c3040;
+  --accent: #9aa2ff; --accent-soft: #262a48;
+  --bar: rgba(30,31,38,.9); --bar-ink: #f2f2f2; --knock: #24252c; --menu: #2a2c34ee; --menu-hi: #2f6de0;
+  --desk-a: #263055; --desk-b: #4b3a35; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #12141c; --surface: #1b1e29; --ink: #e8eaf2; --muted: #9aa0b6; --line: #2c3040;
+  --accent: #9aa2ff; --accent-soft: #262a48;
+  --bar: rgba(30,31,38,.9); --bar-ink: #f2f2f2; --knock: #24252c; --menu: #2a2c34ee; --menu-hi: #2f6de0;
+  --desk-a: #263055; --desk-b: #4b3a35; color-scheme: dark }
+body { background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 15px; line-height: 1.6; }
+.wrap { max-width: 920px; margin: 0 auto; padding-block: 32px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 40px; }
+h1 { font-size: 28px; margin: 0; text-wrap: balance; font-weight: 700; }
+h2 { font-size: 18px; margin: 0 0 4px; font-weight: 700; }
+p { margin: 0; color: var(--muted); max-width: 65ch; }
+header { display: grid; gap: 8px; }
+section { display: grid; gap: 14px; }
+kbd { font-family: var(--mono); font-size: 13px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 0 6px; background: var(--surface); }
+
+.picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px; }
+.pick { all: unset; cursor: pointer; display: grid; gap: 6px; justify-items: center; text-align: center;
+  padding: 14px 8px 12px; border-radius: 14px; border: 2px solid transparent; background: var(--surface); }
+.pick img { width: 96px; height: 96px; }
+.pick b { font-size: 14px; }
+.pick span { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.pick:hover { border-color: var(--line); }
+.pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pick[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+
+.sizes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.sizes > div { border-radius: 14px; padding: 20px; min-width: 0; display: flex; align-items: flex-end; gap: 18px; flex-wrap: wrap; }
+.sizes .light { background: #eceef3; } .sizes .dark { background: #1e1f24; }
+.sizes figure { margin: 0; display: grid; justify-items: center; gap: 4px; }
+.sizes figcaption { font-family: var(--mono); font-size: 11px; color: #8a8fa0; }
+
+.desk { border-radius: 16px; overflow: hidden; background: linear-gradient(135deg, var(--desk-a), var(--desk-b)); min-height: 300px; position: relative; }
+.bar { display: flex; align-items: center; gap: 16px; height: 30px; padding: 0 14px; background: var(--bar); color: var(--bar-ink);
+  font-size: 13px; backdrop-filter: blur(20px); }
+.bar .sp { flex: 1; }
+.bar .apple { font-weight: 700; } .bar .app { font-weight: 700; }
+.ime { all: unset; cursor: pointer; width: 26px; height: 22px; display: grid; place-items: center; border-radius: 5px; position: relative; }
+.ime.open, .ime:hover { background: rgba(127,127,127,.25); }
+.ime:focus-visible { outline: 2px solid var(--menu-hi); }
+/* same style as macOS's own 注 / 雙 icons: glyph knocked out of a rounded square */
+.glyph { font-family: var(--font); font-weight: 700; font-size: 12.5px; line-height: 16px; width: 16px; height: 16px; text-align: center;
+  border-radius: 4px; background: var(--bar-ink); color: var(--knock); }
+.glyph.en { font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; font-size: 12px; }
+.menu { position: absolute; right: 70px; top: 34px; width: 250px; background: var(--menu); color: var(--bar-ink); border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.25); padding: 5px; font-size: 13px; backdrop-filter: blur(20px); }
+.menu .h { color: #8b8f9c; font-size: 11px; padding: 6px 10px 2px; }
+.menu button { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: 16px 1fr auto; gap: 4px; width: 100%; padding: 3px 10px; border-radius: 5px; }
+.menu button:hover, .menu button:focus-visible { background: var(--menu-hi); color: #fff; }
+.menu .k { color: #8b8f9c; font-family: var(--mono); font-size: 11px; }
+.menu button:hover .k { color: #dde; }
+.menu hr { border: 0; border-top: 1px solid rgba(127,127,127,.3); margin: 5px 8px; }
+.dock { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 8px; padding: 7px 9px;
+  border-radius: 18px; background: rgba(255,255,255,.28); backdrop-filter: blur(16px); border: 1px solid rgba(255,255,255,.3); }
+.dock i { width: 46px; height: 46px; border-radius: 11px; display: block; }
+.dock img { width: 52px; height: 52px; margin: -3px; }
+.typing { position: absolute; left: 22px; top: 60px; background: var(--surface); color: var(--ink); border-radius: 10px; padding: 12px 16px;
+  box-shadow: 0 6px 20px rgba(0,0,0,.15); font-size: 15px; width: min(300px, calc(100% - 44px)); }
+.typing u { text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.typing u.f { text-decoration-thickness: 3px; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btn { all: unset; cursor: pointer; padding: 6px 12px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); font-size: 14px; }
+.btn:focus-visible { outline: 2px solid var(--accent); }
+.note { font-size: 13px; }
+@media (max-width: 640px) { .sizes { grid-template-columns: 1fr; } .menu { right: 12px; } .dock { gap: 6px; } .dock i { width: 34px; height: 34px; } .dock img { width: 40px; height: 40px; } }
+@media (prefers-reduced-motion: no-preference) { .pick { transition: border-color .15s, background .15s; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>注音雙拼圖示預覽</h1>
+    <p>選一個 App 圖示，下方會換成那一款，看它在各種尺寸、Dock 和選單列裡的樣子。選單列用挖空的「ㄓ」，跟 macOS 內建注音的「注」同一種樣式。</p>
+  </header>
+
+  <section aria-labelledby="h-pick">
+    <h2 id="h-pick">App 圖示</h2>
+    <div class="picker" id="picker"></div>
+  </section>
+
+  <section aria-labelledby="h-size">
+    <h2 id="h-size">各種尺寸</h2>
+    <p>512 是 App Store 和「關於」視窗，128 是 Finder，64 是 Dock，32 和 16 是清單與設定裡的小圖。</p>
+    <div class="sizes"><div class="light" id="sz-light"></div><div class="dark" id="sz-dark"></div></div>
+  </section>
+
+  <section aria-labelledby="h-bar">
+    <h2 id="h-bar">選單列與設定選單</h2>
+    <p>點選單列上的圖示打開輸入法選單，可以換雙拼方案。單按一下 <kbd>Shift</kbd> 切到英文時，圖示換成 A。</p>
+    <div class="controls">
+      <button class="btn" id="toggle" type="button">模擬單按 Shift</button>
+      <span class="note" id="mode-note">目前：中文</span>
+    </div>
+    <div class="desk">
+      <div class="bar">
+        <span class="apple" aria-hidden="true">●</span><span class="app">備忘錄</span><span>檔案</span><span>編輯</span>
+        <span class="sp"></span>
+        <span aria-hidden="true">Wi‑Fi</span>
+        <button class="ime open" id="ime" type="button" aria-haspopup="menu" aria-expanded="true" aria-label="輸入法選單"><span class="glyph" id="glyph">ㄓ</span></button>
+        <span>12月2日 週三 16:40</span>
+      </div>
+      <div class="menu" id="menu" role="menu"></div>
+      <div class="typing"><u>我</u><u class="f">每天</u><u>都在</u><u>打字</u><br><span class="note" style="color:var(--muted)">粗底線是 ← → 選到的詞</span></div>
+      <div class="dock" id="dock"></div>
+    </div>
+  </section>
+</div>
+
+<script>
+const ICONS = [
+  { id: "e-zh", name: "E 墨圈ㄓ＋印章", note: "新：楷體 ㄓ 在圈中，雙紅點變印章" },
+  { id: "f", name: "F 墨圈鍵帽", note: "新：墨圈裡兩顆小鍵帽" },
+  { id: "g-zh", name: "G 墨色鍵帽", note: "新：A 的鍵帽配 B 的墨黑與朱紅" },
+  { id: "h-zh", name: "H 大鍵帽ㄓ", note: "新：A 精修，大鍵帽當主角" },
+  { id: "b", name: "B 墨圈雙點", note: "第一輪：毛筆圈＋兩個紅點" },
+  { id: "a-zh", name: "A 鍵帽＋ㄓ", note: "第一輪：鍵帽上印 ㄓ" },
+  { id: "a", name: "A 雙鍵帽", note: "兩顆鍵帽，空白鍵面" },
+  { id: "c-zh", name: "C 同步＋ㄓ", note: "鍵帽 ㄓ＋跨裝置同步環" },
+  { id: "c", name: "C 同步環", note: "空白鍵帽＋同步環" },
+  { id: "d", name: "D 三合二", note: "兩線合一，簡潔現代" },
+];
+const SCHEMES = [
+  ["ziranma", "自然碼", ""], ["xiaohe", "小鶴雙拼", ""], ["mspy", "微軟雙拼", ""], ["daqian", "大千式（實驗）", ""],
+];
+let current = "e-zh", scheme = "ziranma", english = false, menuOpen = true;
+try { const saved = localStorage.getItem("icon"); if (saved && ICONS.some(i => i.id === saved)) current = saved; } catch (e) {}
+const $ = (id) => document.getElementById(id);
+
+function renderPicker() {
+  $("picker").innerHTML = ICONS.map(i => `<button class="pick" type="button" data-id="${i.id}" aria-pressed="${i.id === current}">
+    <img src="${i.id}.webp" alt=""><b>${i.name}</b><span>${i.note}</span></button>`).join("");
+}
+function renderSizes() {
+  // [label, drawn size]; 512 is drawn at half size so it fits
+  const sizes = [[512, 256], [128, 128], [64, 64], [32, 32], [16, 16]];
+  const row = sizes.map(([label, px]) => `<figure><img src="${current}.webp" width="${px}" height="${px}" alt="${label} 像素"><figcaption>${label}</figcaption></figure>`).join("");
+  $("sz-light").innerHTML = row; $("sz-dark").innerHTML = row;
+  const tiles = ["#5aa0f0", "#f0b34a", "#7bc67b", "#e86a6a"].map(c => `<i style="background:${c}" aria-hidden="true"></i>`);
+  tiles.splice(2, 0, `<img src="${current}.webp" alt="輸入法圖示">`);
+  $("dock").innerHTML = tiles.join("");
+}
+function renderMenu() {
+  const items = SCHEMES.map(([id, name, k]) => `<button role="menuitemradio" aria-checked="${id === scheme}" data-scheme="${id}">
+    <span>${id === scheme ? "✓" : ""}</span><span>${name}</span><span class="k">${k}</span></button>`).join("");
+  $("menu").innerHTML = `<div class="h">鍵位方案</div>${items}<hr>
+    <button role="menuitem" data-act="toggle"><span></span><span>${english ? "切到中文" : "切到英文"}</span><span class="k">⇧</span></button>
+    <button role="menuitem"><span></span><span>打開資料夾…</span><span class="k"></span></button>`;
+  $("menu").hidden = !menuOpen;
+  $("ime").classList.toggle("open", menuOpen);
+  $("ime").setAttribute("aria-expanded", menuOpen);
+}
+function renderMode() {
+  $("glyph").textContent = english ? "A" : "ㄓ";
+  $("glyph").classList.toggle("en", english);
+  $("mode-note").textContent = "目前：" + (english ? "英文" : "中文") + "・" + SCHEMES.find(s => s[0] === scheme)[1];
+}
+function all() { renderPicker(); renderSizes(); renderMenu(); renderMode(); }
+
+$("picker").addEventListener("click", e => {
+  const b = e.target.closest(".pick"); if (!b) return;
+  current = b.dataset.id; try { localStorage.setItem("icon", current); } catch (e) {}
+  renderPicker(); renderSizes();
+});
+$("menu").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.scheme) scheme = b.dataset.scheme;
+  if (b.dataset.act === "toggle") english = !english;
+  renderMenu(); renderMode();
+});
+$("ime").addEventListener("click", () => { menuOpen = !menuOpen; renderMenu(); });
+$("toggle").addEventListener("click", () => { english = !english; renderMenu(); renderMode(); });
+all();
+</script>
