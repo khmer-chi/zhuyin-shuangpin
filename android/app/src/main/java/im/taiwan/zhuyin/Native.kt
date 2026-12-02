@@ -1,0 +1,58 @@
+package im.taiwan.zhuyin
+
+import android.content.Context
+import java.io.File
+
+/** The Rust core (crates/zsp-android). One engine per process, shared by the IME and the settings screen. */
+object Native {
+    init {
+        System.loadLibrary("zsp_android")
+    }
+
+    @JvmStatic external fun init(resourceDir: String, userDir: String): Boolean
+    @JvmStatic external fun input(key: Int): Boolean
+    @JvmStatic external fun backspace(): Boolean
+    @JvmStatic external fun isComposing(): Boolean
+    @JvmStatic external fun cancel()
+    @JvmStatic external fun preedit(): String
+    /** Candidates joined by '\n'. */
+    @JvmStatic external fun candidates(limit: Int): String
+    /** The committed text once everything is chosen, else null. */
+    @JvmStatic external fun select(index: Int): String?
+    @JvmStatic external fun commit(): String
+    @JvmStatic external fun commitRaw(): String
+    @JvmStatic external fun moveFocus(delta: Int): Boolean
+    @JvmStatic external fun forget(index: Int): Boolean
+    @JvmStatic external fun setScheme(id: String): Boolean
+    @JvmStatic external fun reloadSettings()
+    @JvmStatic external fun currentScheme(): String
+    /** "id\tname" per line. */
+    @JvmStatic external fun schemes(): String
+    /** "key\tinitials\tfinals" per line. */
+    @JvmStatic external fun keyLabels(id: String): String
+
+    @Volatile private var ready = false
+
+    /** Copy dict.bin / lm.bin out of the APK (mmap needs a real file) and start the engine. */
+    @Synchronized
+    fun ensure(context: Context) {
+        if (ready) return
+        val res = File(context.filesDir, "res").apply { mkdirs() }
+        val stamp = File(res, "version")
+        val version = context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode.toString() +
+            "-" + context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        if (!stamp.exists() || stamp.readText() != version) {
+            for (name in listOf("dict.bin", "lm.bin")) {
+                val tmp = File(res, "$name.tmp")
+                try {
+                    context.assets.open(name).use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                    tmp.renameTo(File(res, name))
+                } catch (e: java.io.IOException) {
+                    tmp.delete() // missing asset: the core falls back to its small sample dictionary
+                }
+            }
+            stamp.writeText(version)
+        }
+        ready = init(res.absolutePath, context.filesDir.absolutePath)
+    }
+}
