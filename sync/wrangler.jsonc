@@ -6,8 +6,7 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-27",
   "d1_databases": [
-    // database_id 在第一次部署前用 `npx wrangler d1 create zsp-sync` 取得後填入
-    { "binding": "DB", "database_name": "zsp-sync", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "zsp-sync", "database_id": "b2fd9dab-c3a2-46bc-bfc4-2eca5f7a0554", "migrations_dir": "migrations" }
   ],
   "vars": {
     // 逗號分隔：Google OAuth 用戶端 ID（iOS、Android、桌面各一個）
@@ -15,5 +14,6 @@
     // 逗號分隔：Sign in with Apple 的 bundle id／Services ID
     "APPLE_CLIENT_IDS": "im.taiwan.zhuyin"
   },
+  "routes": [{ "pattern": "sync.zhuyin.taiwan.im", "custom_domain": true }],
   "workers_dev": false
 }

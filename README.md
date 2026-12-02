@@ -67,7 +67,7 @@ python3 -I tools/eval_errors.py data/generated/dict.tsv eval.out              # 
 
 換鍵位：點選單列的 ㄓ 圖示 →「鍵位方案」，可選自然碼、小鶴、微軟雙拼、大千式、注音（大千），立即生效，選擇記在同一資料夾的 `settings.json`。要用自己的鍵位，把方案檔存成 `scheme.json` 放進資料夾（選單「打開資料夾」），選單就會多出「自訂」。
 
-## 加密同步（開發中）
+## 加密同步（伺服器已上線，App 端開發中）
 
 學過的詞可以在多台裝置間同步，伺服器只看得到加密過的資料。
 
@@ -85,4 +85,12 @@ node test/api.mjs                           # 伺服器 API 測試
 cd .. && ZSP_SYNC_URL=http://localhost:8788 cargo test -p zsp-sync -- --ignored   # 兩台裝置經伺服器同步
 ```
 
-上線前要做：`npx wrangler d1 create zsp-sync` 填 `database_id`，在 `wrangler.jsonc` 填 Google OAuth 用戶端 ID 和 Apple 的 bundle id／Services ID，設定網域，再接上各平台的登入畫面和訂閱檢查。
+伺服器已部署在 `https://sync.zhuyin.taiwan.im`（D1 資料庫 `zsp-sync`，正式環境沒有假登入）。改了程式或資料表：
+
+```
+cd sync
+npx wrangler d1 migrations apply zsp-sync --remote   # 有新的 migrations 才需要
+npx wrangler deploy
+```
+
+還沒做：在 `wrangler.jsonc` 的 `GOOGLE_CLIENT_IDS` 填 Google OAuth 用戶端 ID（填之前 Google 登入會回 503），在 Apple 開發者帳號為 `im.taiwan.zhuyin` 開啟 Sign in with Apple，再接上各平台的登入畫面和訂閱檢查。
