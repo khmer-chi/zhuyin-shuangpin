@@ -1,7 +1,10 @@
 [workspace]
-members = ["crates/zsp-core", "crates/zsp-cli"]
+members = ["crates/zsp-core", "crates/zsp-cli", "crates/zsp-ffi"]
 resolver = "2"
 
 [workspace.package]
 edition = "2021"
 version = "0.1.0"
+
+[profile.release]
+lto = true

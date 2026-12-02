@@ -112,3 +112,10 @@ dependencies = [
  "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "zsp-ffi"
+version = "0.1.0"
+dependencies = [
+ "zsp-core",
+]

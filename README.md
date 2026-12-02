@@ -4,6 +4,8 @@
 
 - `crates/zsp-core`：Rust 核心（鍵位方案、詞庫、選字、使用者學詞）
 - `crates/zsp-cli`：終端機試打原型
+- `crates/zsp-ffi`：給各平台外殼用的 C 介面
+- `macos/`：macOS 輸入法（Swift + InputMethodKit）
 - `schemes/*.json`：鍵位方案（xiaohe 小鶴、ziranma 自然碼、mspy 微軟、daqian 大千式）；拼音雙拼三套由 `tools/gen_pinyin_schemes.py` 依 RIME 公開規則產生
 - `data/sample.tsv`：開發用範例詞庫，頻率是假的
 - `trial.html`：網頁試打頁
@@ -36,3 +38,15 @@ cargo run --release --bin zsp -- --eval data/generated/eval.tsv   # 有本機資
 - 詞頻：國家教育研究院〈通用詞頻表〉2025-12-08 定稿（CC BY）。
 - 前後文（bigram）：新酷音 libchewing-data `chewing_v4/static_lm.arpa`，以 CC-100 訓練（CC BY 4.0）。內插權重 `--lambda`，預設 0.5。
 - 目前評估：字正確率 96.3%、整句全對 16/20（只有 unigram 時是 91.8%、10/20）。評估句是自己寫的，分數偏樂觀。正式商用前要向國教院書面確認授權版本與標示文字。
+
+## macOS 輸入法
+
+```
+./macos/build.sh     # 產生 target/macos/ZhuyinShuangpin.app
+./macos/install.sh   # 裝到 ~/Library/Input Methods，並把詞庫、模型複製到 ~/Library/Application Support/ZhuyinShuangpin
+```
+
+接著到「系統設定 → 鍵盤 → 輸入方式 → 編輯 → ＋ → 繁體中文」加入「注音雙拼」。
+
+按鍵：字母打雙拼；空白送出整句；1–9 選字（選完會學起來）；Enter 送出原本的英文字母；Esc 取消；Delete 刪一鍵；標點自動轉全形；Shift＋字母直接打英文。
+使用者詞庫存在 `~/Library/Application Support/ZhuyinShuangpin/user.json`；放一份 `scheme.json` 在同一個資料夾可以換鍵位。

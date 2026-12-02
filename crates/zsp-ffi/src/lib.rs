@@ -1,0 +1,184 @@
+//! C interface for platform shells (macOS InputMethodKit first).
+//! One global engine; any number of sessions. All strings are UTF-8; strings the
+//! library returns must be released with `zsp_string_free`.
+
+use std::ffi::{c_char, CStr, CString};
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+use zsp_core::{Bigram, Dictionary, Engine, Scheme, SchemeConfig, Session, UserDict};
+
+struct Global {
+    engine: Engine,
+    user_path: PathBuf,
+}
+
+static GLOBAL: OnceLock<Mutex<Global>> = OnceLock::new();
+
+fn with<R>(f: impl FnOnce(&mut Global) -> R) -> Option<R> {
+    let m = GLOBAL.get()?;
+    let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
+    Some(f(&mut g))
+}
+
+fn out(s: String) -> *mut c_char {
+    CString::new(s).map(CString::into_raw).unwrap_or(std::ptr::null_mut())
+}
+
+fn load(dir: &PathBuf) -> Result<Global, String> {
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+    let cfg = match read("scheme.json") {
+        Some(t) => SchemeConfig::from_json(&t).map_err(|e| e.to_string())?,
+        None => zsp_core::preset("ziranma").ok_or("missing preset")?,
+    };
+    let (scheme, _) = Scheme::compile(&cfg);
+    let dict = Dictionary::from_tsv(&read("dict.tsv").unwrap_or_else(|| zsp_core::SAMPLE_DICT_TSV.to_string()))?;
+    let user_path = dir.join("user.json");
+    let user = read("user.json").map(|t| UserDict::from_json(&t)).transpose().map_err(|e| e.to_string())?;
+    let mut engine = Engine::new(scheme, dict, user.unwrap_or_default());
+    if let Some(t) = read("static_lm.arpa") {
+        engine = engine.with_lm(Bigram::from_arpa(&t)?);
+    }
+    Ok(Global { engine, user_path })
+}
+
+/// Load data from `data_dir` (dict.tsv, static_lm.arpa, scheme.json, user.json; all optional).
+/// Returns 0 on success, 1 if already initialised, -1 on error.
+///
+/// # Safety
+/// `data_dir` must be a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_init(data_dir: *const c_char) -> i32 {
+    if GLOBAL.get().is_some() {
+        return 1;
+    }
+    let Ok(dir) = CStr::from_ptr(data_dir).to_str() else { return -1 };
+    match load(&PathBuf::from(dir)) {
+        Ok(g) => {
+            let _ = GLOBAL.set(Mutex::new(g));
+            0
+        }
+        Err(e) => {
+            eprintln!("zsp_init: {e}");
+            -1
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn zsp_session_new() -> *mut Session {
+    Box::into_raw(Box::new(Session::new()))
+}
+
+/// # Safety
+/// `s` must come from `zsp_session_new` and not be used afterwards.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_free(s: *mut Session) {
+    if !s.is_null() {
+        drop(Box::from_raw(s));
+    }
+}
+
+/// Feed one key (a Unicode scalar). 1 = accepted, 0 = rejected.
+///
+/// # Safety
+/// `s` must be a live session.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_input(s: *mut Session, key: u32) -> i32 {
+    let (Some(s), Some(c)) = (s.as_mut(), char::from_u32(key)) else { return 0 };
+    with(|g| s.input(&g.engine, c) as i32).unwrap_or(0)
+}
+
+/// # Safety
+/// `s` must be a live session.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_backspace(s: *mut Session) -> i32 {
+    let Some(s) = s.as_mut() else { return 0 };
+    with(|g| s.backspace(&g.engine) as i32).unwrap_or(0)
+}
+
+/// # Safety
+/// `s` must be a live session.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_is_composing(s: *const Session) -> i32 {
+    s.as_ref().is_some_and(|s| s.is_composing()) as i32
+}
+
+/// # Safety
+/// `s` must be a live session.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_cancel(s: *mut Session) {
+    if let Some(s) = s.as_mut() {
+        s.cancel();
+    }
+}
+
+/// # Safety
+/// `s` must be a live session.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_preedit(s: *const Session) -> *mut c_char {
+    let Some(s) = s.as_ref() else { return std::ptr::null_mut() };
+    with(|g| out(s.preedit(&g.engine))).unwrap_or(std::ptr::null_mut())
+}
+
+/// Candidates joined with '\n'.
+///
+/// # Safety
+/// `s` must be a live session.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_candidates(s: *const Session, limit: u32) -> *mut c_char {
+    let Some(s) = s.as_ref() else { return std::ptr::null_mut() };
+    with(|g| out(s.candidates(&g.engine, limit as usize).join("\n"))).unwrap_or(std::ptr::null_mut())
+}
+
+fn save(g: &Global) {
+    if let Some(dir) = g.user_path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(&g.user_path, g.engine.user.to_json());
+}
+
+/// Pick candidate `index`. Returns the text to commit, or NULL while input remains.
+///
+/// # Safety
+/// `s` must be a live session.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_select(s: *mut Session, index: u32) -> *mut c_char {
+    let Some(s) = s.as_mut() else { return std::ptr::null_mut() };
+    with(|g| {
+        let r = s.select(&mut g.engine, index as usize);
+        save(g);
+        r.map(out).unwrap_or(std::ptr::null_mut())
+    })
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// # Safety
+/// `s` must be a live session.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_commit(s: *mut Session) -> *mut c_char {
+    let Some(s) = s.as_mut() else { return std::ptr::null_mut() };
+    with(|g| {
+        let text = s.commit(&mut g.engine);
+        save(g);
+        out(text)
+    })
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// # Safety
+/// `s` must be a live session.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_commit_raw(s: *mut Session) -> *mut c_char {
+    let Some(s) = s.as_mut() else { return std::ptr::null_mut() };
+    out(s.commit_raw())
+}
+
+/// # Safety
+/// `p` must come from this library, or be NULL.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_string_free(p: *mut c_char) {
+    if !p.is_null() {
+        drop(CString::from_raw(p));
+    }
+}

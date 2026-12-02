@@ -205,6 +205,19 @@ impl Scheme {
         Ok(out)
     }
 
+    /// What to show for a dangling first key: its Zhuyin symbol when unambiguous
+    /// (v → ㄓ in 自然碼), otherwise the key itself.
+    pub fn first_key_label(&self, key: char) -> String {
+        let mut syms: Vec<char> =
+            self.encode.iter().filter(|(_, code)| code.0 == key).filter_map(|(zy, _)| zy.chars().next()).collect();
+        syms.sort_unstable();
+        syms.dedup();
+        match syms[..] {
+            [one] => one.to_string(),
+            _ => key.to_string(),
+        }
+    }
+
     /// Keys for a toneless syllable, e.g. "ㄓㄨㄥ" → "5c".
     pub fn keys_for(&self, zhuyin: &str) -> Option<String> {
         self.encode.get(zhuyin).map(|(a, b)| format!("{a}{b}"))

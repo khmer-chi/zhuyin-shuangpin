@@ -1,0 +1,10 @@
+[package]
+name = "zsp-ffi"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+zsp-core = { path = "../zsp-core" }

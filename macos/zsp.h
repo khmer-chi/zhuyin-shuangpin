@@ -1,0 +1,18 @@
+// C interface of crates/zsp-ffi. Strings returned must be freed with zsp_string_free.
+#include <stdint.h>
+
+typedef struct ZspSession ZspSession;
+
+int32_t zsp_init(const char *data_dir);
+ZspSession *zsp_session_new(void);
+void zsp_session_free(ZspSession *s);
+int32_t zsp_session_input(ZspSession *s, uint32_t key);
+int32_t zsp_session_backspace(ZspSession *s);
+int32_t zsp_session_is_composing(const ZspSession *s);
+void zsp_session_cancel(ZspSession *s);
+char *zsp_session_preedit(const ZspSession *s);
+char *zsp_session_candidates(const ZspSession *s, uint32_t limit);
+char *zsp_session_select(ZspSession *s, uint32_t index);
+char *zsp_session_commit(ZspSession *s);
+char *zsp_session_commit_raw(ZspSession *s);
+void zsp_string_free(char *p);

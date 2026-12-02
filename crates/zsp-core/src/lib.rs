@@ -6,12 +6,14 @@ pub mod engine;
 pub mod inventory;
 pub mod lm;
 pub mod scheme;
+pub mod session;
 pub mod user;
 
 pub use dict::Dictionary;
 pub use engine::{Candidate, Engine, DEFAULT_LAMBDA};
 pub use lm::Bigram;
 pub use scheme::{Conflict, ParseError, Scheme, SchemeConfig, Syllable};
+pub use session::Session;
 pub use user::UserDict;
 
 /// Built-in key schemes: (id, JSON). The first one is the default.
