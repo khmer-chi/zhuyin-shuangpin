@@ -2,12 +2,14 @@
 import UIKit
 
 final class KeyboardViewController: UIInputViewController, KeyboardHost {
-    private let logic = KeyboardLogic()
+    // lazy: the engine must not start before we know whether full access is on
+    private lazy var logic = KeyboardLogic()
     private lazy var keyboard = KeyboardView(logic: logic)
     private var heightConstraint: NSLayoutConstraint?
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        ZspPaths.keyboardFullAccess = hasFullAccess
         logic.host = self
         keyboard.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(keyboard)

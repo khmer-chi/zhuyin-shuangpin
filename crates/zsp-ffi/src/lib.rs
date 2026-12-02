@@ -284,6 +284,32 @@ fn save(g: &Global) {
     let _ = std::fs::write(&g.user_path, g.engine.user.to_json());
 }
 
+/// Merge another user.json (e.g. words learned by the iOS keyboard while it had no
+/// full access) into the user dictionary and save it. Returns 1 if merged, 0 if the
+/// file is missing, -1 if it can't be read.
+///
+/// # Safety
+/// `path` must be a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_merge_user_file(path: *const c_char) -> i32 {
+    if path.is_null() {
+        return -1;
+    }
+    let Ok(path) = CStr::from_ptr(path).to_str() else { return -1 };
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return 0,
+        Err(_) => return -1,
+    };
+    let Ok(other) = UserDict::from_json(&text) else { return -1 };
+    with(|g| {
+        g.engine.user.merge(&other);
+        save(g);
+        1
+    })
+    .unwrap_or(-1)
+}
+
 /// Pick candidate `index`. Returns the text to commit, or NULL while input remains.
 ///
 /// # Safety

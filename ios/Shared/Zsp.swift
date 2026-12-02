@@ -5,17 +5,51 @@ import ZspFFI
 enum ZspPaths {
     static let appGroup = "group.im.taiwan.zhuyin"
 
-    /// Writable folder for user.json / settings.json, shared by the app and the keyboard
-    /// through the App Group. Falls back to Application Support when the group is missing
-    /// (e.g. an unsigned build).
-    static var userDir: URL {
-        if let u = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) {
-            return u
-        }
+    /// Set by the keyboard extension before the engine starts: whether the user turned on
+    /// 「允許完整取用」. Without it the keyboard can't write the App Group container, so it
+    /// keeps its learned words in its own folder (and they don't sync).
+    static var keyboardFullAccess: Bool?
+
+    static var isKeyboard: Bool { Bundle.main.bundleURL.pathExtension == "appex" }
+
+    /// The App Group container shared by the app and the keyboard (nil in unsigned builds).
+    static var groupDir: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup)
+    }
+
+    /// This process's own Application Support folder.
+    static var ownDir: URL {
         let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ZhuyinShuangpin", isDirectory: true)
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
+    }
+
+    /// Writable folder for user.json / settings.json: the App Group, except in a keyboard
+    /// without full access.
+    static var userDir: URL {
+        if isKeyboard && keyboardFullAccess != true { return ownDir }
+        return groupDir ?? ownDir
+    }
+
+    /// Before the engine starts in the keyboard: move files between its own folder and the
+    /// App Group as full access was turned on or off.
+    static func prepareKeyboardFiles() {
+        guard isKeyboard, let group = groupDir else { return }
+        let fm = FileManager.default
+        if keyboardFullAccess == true {
+            return // words learned without full access are merged in after start
+        }
+        // no full access: start from what the app shares (if readable), keep our own learning
+        let own = ownDir
+        for name in ["settings.json", "user.json"] {
+            let src = group.appendingPathComponent(name), dst = own.appendingPathComponent(name)
+            guard fm.isReadableFile(atPath: src.path) else { continue }
+            if name == "settings.json" || !fm.fileExists(atPath: dst.path) {
+                try? fm.removeItem(at: dst)
+                try? fm.copyItem(at: src, to: dst)
+            }
+        }
     }
 
     /// Folder holding dict.bin / lm.bin: the keyboard extension's own bundle, or — in the
@@ -41,8 +75,16 @@ enum ZspEngine {
     @discardableResult
     static func start() -> Bool {
         if started { return true }
+        ZspPaths.prepareKeyboardFiles()
         let r = zsp_init_with(ZspPaths.resourceDir.path, ZspPaths.userDir.path)
         started = r >= 0
+        if started && ZspPaths.isKeyboard && ZspPaths.keyboardFullAccess == true {
+            // full access was just turned on: bring in what was learned without it
+            let own = ZspPaths.ownDir.appendingPathComponent("user.json")
+            if zsp_merge_user_file(own.path) == 1 {
+                try? FileManager.default.removeItem(at: own)
+            }
+        }
         return started
     }
 
@@ -67,8 +109,9 @@ enum ZspEngine {
 
     /// The scheme saved in settings.json (written by whichever process changed it last).
     static var savedScheme: String? {
-        let url = ZspPaths.userDir.appendingPathComponent("settings.json")
-        guard let data = try? Data(contentsOf: url),
+        // the app writes the group copy; a keyboard without full access may still read it
+        let urls = [ZspPaths.groupDir, ZspPaths.userDir].compactMap { $0?.appendingPathComponent("settings.json") }
+        guard let data = urls.lazy.compactMap({ try? Data(contentsOf: $0) }).first,
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return obj["scheme"] as? String
     }

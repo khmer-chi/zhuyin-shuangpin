@@ -64,7 +64,7 @@ struct StartView: View {
                 } header: {
                     Text("試試看")
                 } footer: {
-                    Text("不需要「完整取用」：你打的字只在這支手機上處理，不會上傳。")
+                    Text("「完整取用」可以不開：不開也會學詞，只是學到的詞不會同步到其他裝置。鍵盤本身不連網路。")
                 }
             }
             .navigationTitle("開始使用")
@@ -151,7 +151,7 @@ struct AboutView: View {
                     Credit(title: "雙拼鍵位", detail: "參考 RIME rime-double-pinyin 的鍵位規則")
                 }
                 Section("隱私") {
-                    Text("選字與學詞都在手機上進行，鍵盤不需要「完整取用」，也不會連網。")
+                    Text("選字與學詞都在手機上進行，鍵盤本身不連網路。打開「完整取用」只是讓 App 讀得到鍵盤學的詞，以便同步。")
                 }
                 Section {
                     Link("zhuyin.taiwan.im", destination: URL(string: "https://zhuyin.taiwan.im")!)
