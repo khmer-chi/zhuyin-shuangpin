@@ -28,6 +28,8 @@
 			<key>dev.zsp.inputmethod.ZhuyinShuangpin.Hant</key>
 			<dict>
 				<key>TISInputSourceID</key><string>dev.zsp.inputmethod.ZhuyinShuangpin.Hant</string>
+				<key>TISIconLabels</key><dict><key>Primary</key><string>ㄓ</string></dict>
+				<key>TISIconIsTemplate</key><true/>
 				<key>TISIntendedLanguage</key><string>zh-Hant</string>
 				<key>tsInputModeScriptKey</key><string>smTradChinese</string>
 				<key>tsInputModeMenuIconFileKey</key><string>icon.tiff</string>

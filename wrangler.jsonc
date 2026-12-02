@@ -1,0 +1,13 @@
+{
+  // 注音雙拼推廣網站：純靜態資產（site/public），部署：npx wrangler deploy
+  "$schema": "https://unpkg.com/wrangler@4.169.0/config-schema.json",
+  "name": "zhuyin-taiwan-im",
+  "compatibility_date": "2026-11-27",
+  "assets": {
+    "directory": "./site/public",
+    "not_found_handling": "404-page",
+    "html_handling": "auto-trailing-slash"
+  },
+  "routes": [{ "pattern": "zhuyin.taiwan.im", "custom_domain": true }],
+  "workers_dev": false
+}

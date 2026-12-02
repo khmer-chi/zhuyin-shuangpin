@@ -1,0 +1,4 @@
+/data/*
+  Cache-Control: public, max-age=3600
+/*.webp
+  Cache-Control: public, max-age=86400
