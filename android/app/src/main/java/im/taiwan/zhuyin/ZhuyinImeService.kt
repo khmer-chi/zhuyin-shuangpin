@@ -7,6 +7,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowInsets
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -52,6 +53,22 @@ class ZhuyinImeService : InputMethodService() {
             setBackgroundColor(p.bg)
             addView(stripScroll)
             addView(keyboard)
+            // Android 15+ draws the keyboard edge to edge: keep the keys clear of the
+            // navigation bar, the IME's ⌄ / switch-keyboard buttons and side cutouts.
+            setOnApplyWindowInsetsListener { v, insets ->
+                val (l, r, b) = if (Build.VERSION.SDK_INT >= 30) {
+                    val i = insets.getInsets(
+                        // tappableElement: the IME's own ⌄ / switch-keyboard row, taller than the gesture handle
+                        WindowInsets.Type.navigationBars() or WindowInsets.Type.tappableElement() or WindowInsets.Type.displayCutout(),
+                    )
+                    Triple(i.left, i.right, i.bottom)
+                } else {
+                    @Suppress("DEPRECATION")
+                    Triple(insets.systemWindowInsetLeft, insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+                }
+                v.setPadding(l, 0, r, b)
+                insets
+            }
         }
     }
 
