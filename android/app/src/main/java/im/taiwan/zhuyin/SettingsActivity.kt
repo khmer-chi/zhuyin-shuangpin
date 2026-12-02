@@ -87,6 +87,14 @@ class SettingsActivity : Activity() {
         }
         col.addView(group)
 
+        heading("聲調鍵")
+        col.addView(android.widget.CheckBox(this).apply {
+            text = "顯示 ˉ ˊ ˇ ˋ ˙ 一排（打完一個字可以補聲調，選字會少很多）"
+            setTextColor(p.ink)
+            isChecked = Prefs.showTones(this@SettingsActivity)
+            setOnCheckedChangeListener { _, on -> Prefs.setShowTones(this@SettingsActivity, on) }
+        })
+
         heading("授權")
         body(
             "詞頻：國家教育研究院《通用詞頻表》CC BY\n" +

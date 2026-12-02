@@ -117,6 +117,7 @@ class ZhuyinImeService : InputMethodService() {
         )
         english = latinOnly
         keyboard.english = english
+        keyboard.showTones = Prefs.showTones(this)
         keyboard.symbols = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
         refresh()
     }
@@ -157,6 +158,8 @@ class ZhuyinImeService : InputMethodService() {
             Kind.SYMBOLS -> keyboard.symbols = true
             Kind.LETTERS -> keyboard.symbols = false
             Kind.GLOBE -> switchKeyboard()
+            // ˉ ˊ ˇ ˋ ˙ after a syllable; ignored when there is nothing to put a tone on
+            Kind.TONE -> if (Native.isComposing() && Native.input(k.value[0].code)) refresh()
         }
     }
 
@@ -242,6 +245,7 @@ class ZhuyinImeService : InputMethodService() {
             nextWord.visibility = if (fStart >= 0 && fStart + fLen < pre.length) View.VISIBLE else View.GONE
         }
         candidates = if (pre.isEmpty()) emptyList() else Native.candidates(60).split('\n').filter { it.isNotEmpty() }
+        if (::keyboard.isInitialized) keyboard.composing = pre.isNotEmpty()
         if (::strip.isInitialized) renderStrip()
     }
 

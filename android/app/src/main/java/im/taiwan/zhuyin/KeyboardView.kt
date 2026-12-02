@@ -14,7 +14,7 @@ import android.view.MotionEvent
 import android.view.View
 
 /** What a key does. */
-enum class Kind { CHAR, TEXT, DEL, ENTER, SPACE, MODE, SYMBOLS, LETTERS, GLOBE }
+enum class Kind { CHAR, TEXT, DEL, ENTER, SPACE, MODE, SYMBOLS, LETTERS, GLOBE, TONE }
 
 /** One key: [value] is the letter for CHAR and the text to type for TEXT. */
 data class KeyDef(val kind: Kind, val value: String = "", val label: String = value, val weight: Float = 1f)
@@ -48,6 +48,12 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
         set(v) { field = v; relayout() }
     var symbols = false
         set(v) { field = v; relayout() }
+    /** show the ˉ ˊ ˇ ˋ ˙ row (schemes whose tones are on 1–5) */
+    var showTones = true
+        set(v) { field = v; relayout() }
+    /** tone keys only do something while a syllable is being typed */
+    var composing = false
+        set(v) { if (v != field) { field = v; invalidate() } }
 
     private var rows: List<List<KeyDef>> = emptyList()
     private val rects = mutableListOf<Pair<RectF, KeyDef>>()
@@ -58,8 +64,11 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
     private val dp = resources.displayMetrics.density
     private val sp = resources.displayMetrics.scaledDensity
     private val rowHeight = 56 * dp
+    private val toneRowHeight = 40 * dp
+    private fun heightOf(row: List<KeyDef>) = if (row.firstOrNull()?.kind == Kind.TONE) toneRowHeight else rowHeight
     private val gap = 5 * dp
 
+    private val bounds = android.graphics.Rect()
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
 
@@ -84,6 +93,9 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
         val out = mutableListOf<List<KeyDef>>()
         if (!english && used.any { it.length == 1 && it[0].isDigit() }) {
             out += chars("1234567890" + if ("-" in used) "-" else "")
+        } else if (!english && showTones) {
+            // tone N is typed with digit N in these schemes, as Shift+digit on a computer
+            out += listOf("ˉ", "ˊ", "ˇ", "ˋ", "˙").mapIndexed { i, t -> KeyDef(Kind.TONE, (i + 1).toString(), t) }
         }
         out += chars("qwertyuiop")
         out += chars("asdfghjkl" + if (!english && ";" in used) ";" else "")
@@ -121,7 +133,7 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        setMeasuredDimension(w, (rows.size * rowHeight + gap * 2).toInt())
+        setMeasuredDimension(w, (rows.sumOf { heightOf(it).toDouble() }.toFloat() + gap * 2).toInt())
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -130,16 +142,21 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
         // every row is laid out on the same unit width (the widest row), centred
         val units = rows.maxOf { r -> r.sumOf { it.weight.toDouble() } }.toFloat()
         val unit = (width - gap) / units
-        rows.forEachIndexed { ri, row ->
+        var top = gap
+        for (row in rows) {
             val rowUnits = row.sumOf { it.weight.toDouble() }.toFloat()
-            var x = gap / 2 + (units - rowUnits) * unit / 2
-            val top = gap + ri * rowHeight
+            // the tone row spans the full width like the others
+            val w = if (row.firstOrNull()?.kind == Kind.TONE) units / row.size else 1f
+            var x = gap / 2 + (units - rowUnits * w) * unit / 2
+            val h = heightOf(row)
             for (k in row) {
-                val r = RectF(x + gap / 2, top + gap / 2, x + k.weight * unit - gap / 2, top + rowHeight - gap / 2)
+                val kw = k.weight * w
+                val r = RectF(x + gap / 2, top + gap / 2, x + kw * unit - gap / 2, top + h - gap / 2)
                 rects += r to k
                 drawKey(canvas, r, k)
-                x += k.weight * unit
+                x += kw * unit
             }
+            top += h
         }
     }
 
@@ -157,14 +174,21 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
         val cx = r.centerX()
         val lab = if (k.kind == Kind.CHAR && !english) labels[k.value] else null
         if (lab == null) {
-            text.color = p.ink
+            text.color = if (k.kind == Kind.TONE && !composing) p.muted else p.ink
             text.typeface = Typeface.DEFAULT
             text.textSize = when {
-                k.kind == Kind.CHAR -> 21 * sp
+                k.kind == Kind.CHAR || k.kind == Kind.TONE -> 21 * sp
                 k.label.length > 2 -> 14 * sp
                 else -> 19 * sp
             }
-            c.drawText(k.label, cx, r.centerY() + text.textSize * 0.35f, text)
+            if (k.kind == Kind.TONE) {
+                // tone marks sit high in the glyph box: centre their ink, not the line
+                text.textSize = 28 * sp
+                text.getTextBounds(k.label, 0, k.label.length, bounds)
+                c.drawText(k.label, cx, r.centerY() - bounds.exactCenterY(), text)
+            } else {
+                c.drawText(k.label, cx, r.centerY() + text.textSize * 0.35f, text)
+            }
             return
         }
         // letter in the corner, initial(s) big in the middle, finals small below
