@@ -1,0 +1,152 @@
+//! Terminal prototype: type 注音雙拼 keys, pick candidates, watch it learn.
+//!
+//! Usage: zsp [--scheme scheme.json] [--dict words.tsv] [--user user.json]
+
+use std::io::{self, BufRead, Write};
+use std::path::PathBuf;
+
+use zsp_core::{Dictionary, Engine, Scheme, SchemeConfig, Syllable, UserDict};
+
+struct Args {
+    scheme: Option<PathBuf>,
+    dict: Option<PathBuf>,
+    user: PathBuf,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut a = Args { scheme: None, dict: None, user: PathBuf::from("user.json") };
+    let mut it = std::env::args().skip(1);
+    while let Some(flag) = it.next() {
+        let mut val = || it.next().ok_or(format!("{flag} 後面要接檔案路徑"));
+        match flag.as_str() {
+            "--scheme" => a.scheme = Some(val()?.into()),
+            "--dict" => a.dict = Some(val()?.into()),
+            "--user" => a.user = val()?.into(),
+            "-h" | "--help" => {
+                println!("zsp [--scheme xiaohe|ziranma|mspy|daqian|鍵位.json] [--dict 詞庫.tsv] [--user 使用者詞庫.json]");
+                std::process::exit(0);
+            }
+            other => return Err(format!("不認得的參數：{other}")),
+        }
+    }
+    Ok(a)
+}
+
+fn read(path: &PathBuf) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| format!("讀不到 {}：{e}", path.display()))
+}
+
+fn build() -> Result<(Engine, PathBuf), String> {
+    let args = parse_args()?;
+    // --scheme takes a preset id (xiaohe / ziranma / mspy / daqian) or a JSON file
+    let cfg = match &args.scheme {
+        None => zsp_core::preset(zsp_core::PRESETS[0].0).expect("default preset"),
+        Some(p) => match zsp_core::preset(&p.to_string_lossy()) {
+            Some(cfg) => cfg,
+            None => SchemeConfig::from_json(&read(p)?).map_err(|e| format!("鍵位檔格式錯誤：{e}"))?,
+        },
+    };
+    let (scheme, conflicts) = Scheme::compile(&cfg);
+    for c in &conflicts {
+        eprintln!("鍵位衝突：{c:?}");
+    }
+    let dict_text = match &args.dict {
+        Some(p) => read(p)?,
+        None => zsp_core::SAMPLE_DICT_TSV.to_string(),
+    };
+    let dict = Dictionary::from_tsv(&dict_text)?;
+    let user = if args.user.exists() {
+        UserDict::from_json(&read(&args.user)?).map_err(|e| format!("使用者詞庫格式錯誤：{e}"))?
+    } else {
+        UserDict::default()
+    };
+    println!("鍵位：{}（{} 個音節）  詞庫：{} 筆  使用者詞庫：{}", scheme.name, scheme.syllable_count(), dict.len(), args.user.display());
+    Ok((Engine::new(scheme, dict, user), args.user))
+}
+
+fn show_syllables(e: &Engine, syls: &[Syllable]) -> String {
+    syls.iter()
+        .map(|s| format!("{}({})", s.zhuyin, e.scheme.keys_for(&s.zhuyin).unwrap_or_default()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn prompt(stdin: &mut impl BufRead, text: &str) -> Option<String> {
+    print!("{text}");
+    io::stdout().flush().ok();
+    let mut line = String::new();
+    match stdin.read_line(&mut line) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => Some(line.trim_end_matches(['\n', '\r']).to_string()),
+    }
+}
+
+fn main() {
+    let (mut engine, user_path) = match build() {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    };
+    let example: String = ["ㄓㄨㄥ", "ㄨㄣ"].iter().filter_map(|z| engine.scheme.keys_for(z)).collect();
+    println!("輸入按鍵後按 Enter（例：{example} ＝ 中文）。:q 離開。\n");
+    let stdin = io::stdin();
+    let mut stdin = stdin.lock();
+
+    while let Some(line) = prompt(&mut stdin, "鍵> ") {
+        if line == ":q" {
+            break;
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        let syls = match engine.scheme.parse(&line) {
+            Ok(s) => s,
+            Err(err) => {
+                println!("  ✗ {err}\n");
+                continue;
+            }
+        };
+        println!("  {}", show_syllables(&engine, &syls));
+
+        let mut rest: &[Syllable] = &syls;
+        let mut committed = String::new();
+        let mut picks = 0;
+        while !rest.is_empty() {
+            let best: String = engine.convert(rest).into_iter().map(|c| c.word).collect();
+            let cands = engine.candidates(rest, 9);
+            println!("  整句：{committed}[{best}]");
+            let list: Vec<String> = cands.iter().enumerate().map(|(i, c)| format!("{}.{}", i + 1, c.word)).collect();
+            println!("  {}", list.join("  "));
+            let Some(ans) = prompt(&mut stdin, "  Enter 送出整句／數字選詞／x 放棄> ") else { return };
+            let ans = ans.trim();
+            if ans.is_empty() {
+                committed.push_str(&best);
+                rest = &[];
+            } else if ans == ":q" {
+                return;
+            } else if ans == "x" {
+                committed.clear();
+                break;
+            } else if let Some(c) = ans.parse::<usize>().ok().and_then(|n| cands.get(n.wrapping_sub(1))) {
+                engine.learn(&c.word, &rest[..c.len]);
+                committed.push_str(&c.word);
+                picks += 1;
+                rest = &rest[c.len..];
+            } else {
+                println!("  請輸入 1–{} 的數字", cands.len());
+            }
+        }
+        if !committed.is_empty() {
+            // A sentence built from several picks becomes a new phrase.
+            if picks > 1 && committed.chars().count() == syls.len() {
+                engine.learn(&committed, &syls);
+            }
+            println!("  ⇒ {committed}\n");
+            if let Err(e) = std::fs::write(&user_path, engine.user.to_json()) {
+                eprintln!("  存不了使用者詞庫：{e}");
+            }
+        }
+    }
+}

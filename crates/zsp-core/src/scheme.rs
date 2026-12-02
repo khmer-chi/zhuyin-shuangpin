@@ -1,0 +1,299 @@
+//! Key scheme: turns key strokes into toneless Zhuyin syllables.
+//!
+//! Every syllable is exactly two keys: the first key is the initial (聲母), or for
+//! syllables without an initial, the first Zhuyin symbol of the final; the second
+//! key is the whole final (介音＋韻母). An optional third key adds the tone.
+
+use std::collections::{HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+/// The user-editable key binding file (same format the web trial page exports).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SchemeConfig {
+    pub name: String,
+    /// initial (ㄅ…ㄙ) → key
+    pub init: HashMap<String, String>,
+    /// first symbol of a final, used when the syllable has no initial → key
+    pub zero: HashMap<String, String>,
+    /// final ("" = empty final, as in 知 ㄓ) → key
+    pub fin: HashMap<String, String>,
+    /// tone number "1".."5" → key
+    pub tone: HashMap<String, String>,
+    /// Optional explicit codes per syllable, e.g. "ㄢ": ["an", "aj"] (first = canonical,
+    /// rest = accepted aliases). Pinyin shuangpin presets use this, because their codes
+    /// follow pinyin spelling (yan, wen…) rather than a per-symbol rule.
+    #[serde(default)]
+    pub syllables: HashMap<String, Vec<String>>,
+    /// Syllables a preset intentionally leaves out (rare ones that collide).
+    #[serde(default)]
+    pub dropped: Vec<String>,
+}
+
+impl SchemeConfig {
+    pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(text)
+    }
+}
+
+/// A toneless syllable plus the tone the user typed, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Syllable {
+    pub zhuyin: String,
+    pub tone: Option<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Conflict {
+    /// Two syllables would be typed with the same two keys.
+    Duplicate { keys: (char, char), a: String, b: String },
+    /// A syllable cannot be typed because a slot has no key.
+    Missing { syllable: String, slot: String },
+    /// A tone key is also a first key, so "syllable + tone" and "next syllable" collide.
+    ToneIsFirstKey { tone: u8, key: char },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParseError {
+    NotAFirstKey { pos: usize, key: char },
+    InvalidPair { pos: usize, keys: (char, char) },
+    StrayTone { pos: usize, key: char },
+    Incomplete { pos: usize, key: char },
+}
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ParseError::NotAFirstKey { pos, key } => write!(f, "第 {} 鍵「{}」不能當第一鍵", pos + 1, key),
+            ParseError::InvalidPair { pos, keys } => {
+                write!(f, "第 {} 鍵「{}{}」不是一個音節", pos + 1, keys.0, keys.1)
+            }
+            ParseError::StrayTone { pos, key } => write!(f, "第 {} 鍵「{}」是聲調，要接在一個字後面", pos + 1, key),
+            ParseError::Incomplete { pos, key } => write!(f, "第 {} 鍵「{}」後面還少一鍵", pos + 1, key),
+        }
+    }
+}
+
+impl std::error::Error for ParseError {}
+
+pub struct Scheme {
+    pub name: String,
+    decode: HashMap<(char, char), String>,
+    encode: HashMap<String, (char, char)>,
+    first_keys: HashSet<char>,
+    tone_keys: HashMap<char, u8>,
+}
+
+fn one_key(s: &str) -> Option<char> {
+    let mut it = s.chars();
+    let c = it.next()?;
+    if it.next().is_some() {
+        return None;
+    }
+    Some(c.to_ascii_lowercase())
+}
+
+fn two_keys(code: &str) -> Option<(char, char)> {
+    let mut it = code.chars().map(|c| c.to_ascii_lowercase());
+    let pair = (it.next()?, it.next()?);
+    it.next().is_none().then_some(pair)
+}
+
+/// Code from the per-symbol rule: first key = initial (or first symbol of the final
+/// when there is no initial), second key = the final.
+fn rule_code(cfg: &SchemeConfig, initial: &str, fin: &str) -> Result<(char, char), String> {
+    let k1 = if initial.is_empty() {
+        let first = fin.chars().next().map(String::from).unwrap_or_default();
+        cfg.zero.get(&first).and_then(|k| one_key(k)).ok_or(first)?
+    } else {
+        cfg.init.get(initial).and_then(|k| one_key(k)).ok_or(initial.to_string())?
+    };
+    let k2 = cfg
+        .fin
+        .get(fin)
+        .and_then(|k| one_key(k))
+        .ok_or(if fin.is_empty() { "（空韻）".to_string() } else { fin.to_string() })?;
+    Ok((k1, k2))
+}
+
+impl Scheme {
+    /// Build the lookup tables. Conflicts are reported, not fatal; on a duplicate
+    /// the first syllable keeps the key pair.
+    pub fn compile(cfg: &SchemeConfig) -> (Scheme, Vec<Conflict>) {
+        let mut decode = HashMap::new();
+        let mut encode = HashMap::new();
+        let mut conflicts = Vec::new();
+
+        for (initial, fin) in crate::inventory::syllables() {
+            let zy = format!("{initial}{fin}");
+            let codes: Vec<(char, char)> = if !cfg.syllables.is_empty() {
+                match cfg.syllables.get(&zy) {
+                    Some(list) => list.iter().filter_map(|c| two_keys(c)).collect(),
+                    None if cfg.dropped.contains(&zy) => continue,
+                    None => Vec::new(),
+                }
+            } else {
+                match rule_code(cfg, initial, fin) {
+                    Ok(code) => vec![code],
+                    Err(slot) => {
+                        conflicts.push(Conflict::Missing { syllable: zy, slot });
+                        continue;
+                    }
+                }
+            };
+            if codes.is_empty() {
+                conflicts.push(Conflict::Missing { syllable: zy.clone(), slot: zy });
+                continue;
+            }
+            for &code in &codes {
+                match decode.get(&code) {
+                    Some(prev) if *prev != zy => {
+                        conflicts.push(Conflict::Duplicate { keys: code, a: String::clone(prev), b: zy.clone() })
+                    }
+                    Some(_) => {}
+                    None => {
+                        decode.insert(code, zy.clone());
+                    }
+                }
+            }
+            encode.insert(zy, codes[0]);
+        }
+
+        let first_keys: HashSet<char> = decode.keys().map(|k| k.0).collect();
+        let mut tone_keys = HashMap::new();
+        let mut tones: Vec<_> = cfg.tone.iter().collect();
+        tones.sort();
+        for (t, k) in tones {
+            let (Ok(t), Some(k)) = (t.parse::<u8>(), one_key(k)) else { continue };
+            if first_keys.contains(&k) {
+                conflicts.push(Conflict::ToneIsFirstKey { tone: t, key: k });
+            } else {
+                tone_keys.insert(k, t);
+            }
+        }
+
+        (Scheme { name: cfg.name.clone(), decode, encode, first_keys, tone_keys }, conflicts)
+    }
+
+    /// Parse a whole key string into syllables.
+    pub fn parse(&self, input: &str) -> Result<Vec<Syllable>, ParseError> {
+        let mut out: Vec<Syllable> = Vec::new();
+        let mut pending: Option<(usize, char)> = None;
+        for (pos, c) in input.chars().map(|c| c.to_ascii_lowercase()).enumerate() {
+            match pending.take() {
+                None => {
+                    if let Some(&t) = self.tone_keys.get(&c) {
+                        match out.last_mut() {
+                            Some(last) if last.tone.is_none() => last.tone = Some(t),
+                            _ => return Err(ParseError::StrayTone { pos, key: c }),
+                        }
+                    } else if self.first_keys.contains(&c) {
+                        pending = Some((pos, c));
+                    } else {
+                        return Err(ParseError::NotAFirstKey { pos, key: c });
+                    }
+                }
+                Some((p, k1)) => match self.decode.get(&(k1, c)) {
+                    Some(zy) => out.push(Syllable { zhuyin: zy.clone(), tone: None }),
+                    None => return Err(ParseError::InvalidPair { pos: p, keys: (k1, c) }),
+                },
+            }
+        }
+        if let Some((pos, key)) = pending {
+            return Err(ParseError::Incomplete { pos, key });
+        }
+        Ok(out)
+    }
+
+    /// Keys for a toneless syllable, e.g. "ㄓㄨㄥ" → "5c".
+    pub fn keys_for(&self, zhuyin: &str) -> Option<String> {
+        self.encode.get(zhuyin).map(|(a, b)| format!("{a}{b}"))
+    }
+
+    pub fn syllable_count(&self) -> usize {
+        self.encode.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn default_scheme() -> (Scheme, Vec<Conflict>) {
+        Scheme::compile(&crate::preset("daqian").unwrap())
+    }
+
+    #[test]
+    fn all_presets_compile_cleanly() {
+        for (id, _) in crate::PRESETS {
+            let (s, conflicts) = Scheme::compile(&crate::preset(id).unwrap());
+            assert!(conflicts.is_empty(), "{id}: {conflicts:?}");
+            assert!(s.syllable_count() >= 410, "{id}");
+        }
+    }
+
+    #[test]
+    fn xiaohe_examples() {
+        let (s, _) = Scheme::compile(&crate::preset("xiaohe").unwrap());
+        assert_eq!(zy(&s, "vswf"), ["ㄓㄨㄥ", "ㄨㄣ"]); // 中文 zhong wen
+        assert_eq!(zy(&s, "aneryi"), ["ㄢ", "ㄦ", "ㄧ"]); // 安 而 一
+        assert_eq!(zy(&s, "junvyt"), ["ㄐㄩ", "ㄋㄩ", "ㄩㄝ"]); // 居 女 月
+        assert_eq!(zy(&s, "jv"), ["ㄐㄩ"]); // alias
+        assert_eq!(zy(&s, "vi"), ["ㄓ"]); // 知 zhi
+        assert_eq!(s.keys_for("ㄢ").unwrap(), "an");
+    }
+
+    #[test]
+    fn mspy_and_ziranma_examples() {
+        let (ms, _) = Scheme::compile(&crate::preset("mspy").unwrap());
+        assert_eq!(zy(&ms, "ojx;"), ["ㄢ", "ㄒㄧㄥ"]); // 安 星
+        let (zr, _) = Scheme::compile(&crate::preset("ziranma").unwrap());
+        assert_eq!(zy(&zr, "vsyy"), ["ㄓㄨㄥ", "ㄧㄥ"]); // 中 英
+    }
+
+    fn zy(s: &Scheme, keys: &str) -> Vec<String> {
+        s.parse(keys).unwrap().into_iter().map(|x| x.zhuyin).collect()
+    }
+
+    #[test]
+    fn default_scheme_has_no_conflicts() {
+        let (s, conflicts) = default_scheme();
+        assert!(conflicts.is_empty(), "{conflicts:?}");
+        assert!(s.syllable_count() > 400);
+    }
+
+    #[test]
+    fn parses_examples() {
+        let (s, _) = default_scheme();
+        assert_eq!(zy(&s, "5cjx"), ["ㄓㄨㄥ", "ㄨㄣ"]);
+        assert_eq!(zy(&s, "ew"), ["ㄍㄨㄛ"]);
+        assert_eq!(zy(&s, "5u00uu"), ["ㄓ", "ㄢ", "ㄧ"]);
+        assert_eq!(zy(&s, "vrmr"), ["ㄒㄩㄝ", "ㄩㄝ"]);
+    }
+
+    #[test]
+    fn tones_are_optional() {
+        let (s, _) = default_scheme();
+        let out = s.parse("5c jx6").unwrap();
+        assert_eq!(out[0].tone, Some(1));
+        assert_eq!(out[1].tone, Some(2));
+    }
+
+    #[test]
+    fn reports_errors() {
+        let (s, _) = default_scheme();
+        assert!(matches!(s.parse("5"), Err(ParseError::Incomplete { .. })));
+        assert!(matches!(s.parse("6"), Err(ParseError::StrayTone { .. })));
+        // ㄅ + ㄨㄥ (c) is not a syllable
+        assert!(matches!(s.parse("1c"), Err(ParseError::InvalidPair { .. })));
+    }
+
+    #[test]
+    fn detects_duplicates_after_rebinding() {
+        let mut cfg = crate::preset("daqian").unwrap();
+        // put ㄧㄝ on the same key as ㄧㄚ: ㄉㄧㄚ and ㄉㄧㄝ now collide
+        cfg.fin.insert("ㄧㄝ".into(), "q".into());
+        let (_, conflicts) = Scheme::compile(&cfg);
+        assert!(conflicts.iter().any(|c| matches!(c, Conflict::Duplicate { .. })));
+    }
+}
