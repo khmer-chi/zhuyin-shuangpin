@@ -6,3 +6,4 @@ user.json
 # design scratch
 art/**/*.log
 art/**/chk*.png
+/.wrangler
