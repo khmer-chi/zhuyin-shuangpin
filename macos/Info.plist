@@ -18,6 +18,7 @@
 	<key>InputMethodServerControllerClass</key><string>ZSPInputController</string>
 	<key>InputMethodServerDelegateClass</key><string>ZSPInputController</string>
 	<key>tsInputMethodCharacterRepertoireKey</key><array><string>Hant</string></array>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>tsInputMethodIconFileKey</key><string>icon.tiff</string>
 	<key>ComponentInputModeDict</key>
 	<dict>

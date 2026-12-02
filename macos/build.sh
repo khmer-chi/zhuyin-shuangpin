@@ -15,5 +15,13 @@ for l in zh_TW en; do
   printf '"CFBundleName" = "注音雙拼";\n"dev.zsp.inputmethod.ZhuyinShuangpin.Hant" = "注音雙拼";\n' > "$APP/Contents/Resources/$l.lproj/InfoPlist.strings"
 done
 swift macos/make_icon.swift "$APP/Contents/Resources/icon.tiff"
+# app icon (Finder, About, System Settings) from macos/AppIcon.png
+ICONSET=target/macos/AppIcon.iconset
+rm -rf "$ICONSET" && mkdir -p "$ICONSET"
+for s in 16 32 128 256 512; do
+  sips -z $s $s macos/AppIcon.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
+  sips -z $((s*2)) $((s*2)) macos/AppIcon.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 codesign --force --sign - "$APP"
 echo "built $APP"
