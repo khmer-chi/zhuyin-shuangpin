@@ -158,6 +158,11 @@ impl Engine {
         self.user.learn(word, &keys(syls));
     }
 
+    /// Undo one `learn` of `word` for these syllables.
+    pub fn unlearn(&mut self, word: &str, syls: &[Syllable]) {
+        self.user.unlearn(word, &keys(syls));
+    }
+
     /// Drop what was learned about `word` for these syllables. True if anything was removed.
     pub fn forget(&mut self, word: &str, syls: &[Syllable]) -> bool {
         self.user.forget(word, &keys(syls))

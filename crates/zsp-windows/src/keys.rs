@@ -299,9 +299,11 @@ impl Controller {
                 Outcome::default()
             }
             Key::Backspace => {
+                // right after a pick, Delete takes it back (and un-learns it)
+                let undo = self.session.can_undo_pick();
                 self.session.backspace(e);
                 self.refresh(e);
-                Outcome::eaten()
+                Outcome { learned: undo, ..Outcome::eaten() }
             }
             Key::Escape => {
                 self.reset();

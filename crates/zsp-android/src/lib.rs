@@ -66,7 +66,13 @@ impl Ime {
     }
 
     pub fn backspace(&mut self) -> bool {
-        self.session.backspace(&self.engine)
+        // Delete right after a pick takes it back, which changes what was learned
+        let undo = self.session.can_undo_pick();
+        let r = self.session.backspace(&mut self.engine);
+        if undo {
+            self.save();
+        }
+        r
     }
 
     pub fn preedit(&self) -> String {
