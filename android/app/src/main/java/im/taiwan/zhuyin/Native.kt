@@ -23,6 +23,8 @@ object Native {
     @JvmStatic external fun commitRaw(): String
     @JvmStatic external fun moveFocus(delta: Int): Boolean
     @JvmStatic external fun forget(index: Int): Boolean
+    /** Focused word in the preedit as start shl 32 or len (UTF-16 units), or -1. */
+    @JvmStatic external fun focusRange(): Long
     @JvmStatic external fun setScheme(id: String): Boolean
     @JvmStatic external fun reloadSettings()
     @JvmStatic external fun currentScheme(): String

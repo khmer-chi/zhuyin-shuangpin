@@ -108,6 +108,12 @@ pub extern "system" fn Java_im_taiwan_zhuyin_Native_moveFocus(_: JNIEnv, _: JCla
     jbool(with(|i| i.move_focus(delta)).unwrap_or(false))
 }
 
+/// The focused word as start << 32 | len (UTF-16 units), or -1.
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_focusRange(_: JNIEnv, _: JClass) -> jni::sys::jlong {
+    with(|i| i.focus_range()).flatten().map_or(-1, |(s, l)| ((s as i64) << 32) | l as i64)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_im_taiwan_zhuyin_Native_forget(_: JNIEnv, _: JClass, index: jint) -> jboolean {
     jbool(with(|i| i.forget(index.max(0) as usize)).unwrap_or(false))

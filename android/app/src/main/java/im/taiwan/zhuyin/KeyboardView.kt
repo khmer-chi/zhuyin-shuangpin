@@ -30,6 +30,8 @@ class Palette(night: Boolean) {
     val muted = if (night) 0xFF8F897D.toInt() else 0xFF8A8478.toInt()
     val initial = if (night) 0xFFF07A62.toInt() else 0xFFC8402C.toInt()
     val final = if (night) 0xFF86B6EA.toInt() else 0xFF2F6AAE.toInt()
+    /** shade behind the word being fixed in the composing text */
+    val focus = if (night) 0x66F07A62 else 0x40C8402C
 
     companion object {
         fun of(context: Context) = Palette(

@@ -2,6 +2,11 @@ package im.taiwan.zhuyin
 
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.UnderlineSpan
+import android.view.HapticFeedbackConstants
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
@@ -14,6 +19,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 
 /**
  * The keyboard. Keys go to the Rust core; the preedit is shown as composing text in
@@ -23,6 +29,9 @@ class ZhuyinImeService : InputMethodService() {
     private lateinit var keyboard: KeyboardView
     private lateinit var strip: LinearLayout
     private lateinit var stripScroll: HorizontalScrollView
+    /** ‹ › : previous / next word of the sentence (Shift+Tab / Tab on a computer) */
+    private lateinit var prevWord: TextView
+    private lateinit var nextWord: TextView
     private var candidates: List<String> = emptyList()
     private var english = false
     /** key-up events to swallow because we handled their key-down */
@@ -44,14 +53,36 @@ class ZhuyinImeService : InputMethodService() {
             isHorizontalScrollBarEnabled = false
             setBackgroundColor(p.bg)
             addView(strip)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+        }
+        fun arrow(label: String, delta: Int) = TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(p.ink)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            setBackgroundColor(p.keyFn)
+            layoutParams = LinearLayout.LayoutParams((40 * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT)
+            contentDescription = if (delta < 0) "上一個詞" else "下一個詞"
+            visibility = View.GONE
+            setOnClickListener {
+                if (Native.moveFocus(delta)) refresh()
+            }
+        }
+        prevWord = arrow("‹", -1)
+        nextWord = arrow("›", 1)
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (46 * dp).toInt())
+            addView(prevWord)
+            addView(stripScroll)
+            addView(nextWord)
         }
         keyboard = KeyboardView(this, ::onKey)
         keyboard.setLabels(Native.keyLabels(Native.currentScheme()))
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(p.bg)
-            addView(stripScroll)
+            addView(bar)
             addView(keyboard)
             // Android 15+ draws the keyboard edge to edge: keep the keys clear of the
             // navigation bar, the IME's ⌄ / switch-keyboard buttons and side cutouts.
@@ -191,11 +222,24 @@ class ZhuyinImeService : InputMethodService() {
     private fun refresh() {
         val ic = currentInputConnection
         val pre = if (Native.isComposing()) Native.preedit() else ""
+        val focus = if (pre.isEmpty()) -1L else Native.focusRange()
+        val fStart = if (focus < 0) -1 else (focus shr 32).toInt()
+        val fLen = if (focus < 0) 0 else (focus and 0xFFFFFFFFL).toInt()
         if (pre.isEmpty()) {
             ic?.setComposingText("", 1)
             ic?.finishComposingText()
         } else {
-            ic?.setComposingText(pre, 1)
+            // the whole sentence underlined, the word being fixed shaded (the computer's thick underline)
+            val text = SpannableString(pre)
+            text.setSpan(UnderlineSpan(), 0, pre.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (fStart >= 0 && fLen > 0 && fStart + fLen <= pre.length && fLen < pre.length) {
+                text.setSpan(BackgroundColorSpan(Palette.of(this).focus), fStart, fStart + fLen, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            ic?.setComposingText(text, 1)
+        }
+        if (::prevWord.isInitialized) {
+            prevWord.visibility = if (fStart > 0) View.VISIBLE else View.GONE
+            nextWord.visibility = if (fStart >= 0 && fStart + fLen < pre.length) View.VISIBLE else View.GONE
         }
         candidates = if (pre.isEmpty()) emptyList() else Native.candidates(60).split('\n').filter { it.isNotEmpty() }
         if (::strip.isInitialized) renderStrip()
@@ -220,6 +264,14 @@ class ZhuyinImeService : InputMethodService() {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
                 setPadding((14 * dp).toInt(), (6 * dp).toInt(), (14 * dp).toInt(), (6 * dp).toInt())
                 setOnClickListener { pick(i) }
+                // long press: forget a wrongly learned word (Option + digit on a computer)
+                setOnLongClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    val msg = if (Native.forget(i)) "已忘掉「$word」" else "「$word」不是學來的詞"
+                    Toast.makeText(this@ZhuyinImeService, msg, Toast.LENGTH_SHORT).show()
+                    refresh()
+                    true
+                }
             })
         }
         stripScroll.scrollTo(0, 0)

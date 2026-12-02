@@ -94,6 +94,11 @@ impl Ime {
         self.session.commit_raw()
     }
 
+    /// The focused word inside the preedit, as (start, len) in UTF-16 units.
+    pub fn focus_range(&self) -> Option<(usize, usize)> {
+        self.session.focus_range(&self.engine)
+    }
+
     pub fn move_focus(&mut self, delta: i32) -> bool {
         self.session.move_focus(&self.engine, delta)
     }

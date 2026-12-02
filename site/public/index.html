@@ -65,6 +65,10 @@ section > .wrap > header p { color: var(--muted); }
 .keytable th, .keytable td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .keytable th { width: 34%; font-weight: 500; white-space: nowrap; }
 .keytable td { color: var(--muted); }
+.fixhead { margin: 28px 0 6px; }
+.fixnote { color: var(--muted); margin-bottom: 12px; }
+.fixtable thead th { color: var(--muted); font-size: 13px; font-weight: 600; }
+.fixtable th { width: 26%; white-space: normal; }
 .tablebox { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 
 .faq { display: grid; gap: 10px; max-width: 48em; }
@@ -202,6 +206,20 @@ section > .wrap > header p { color: var(--muted); }
             <tr><th>單按 <kbd>Shift</kbd></th><td>切換中文／英文。</td></tr>
             <tr><th><kbd>Caps Lock</kbd></th><td>開著時打小寫英文，加 <kbd>Shift</kbd> 打大寫。</td></tr>
             <tr><th><kbd>`</kbd> 再照大千鍵盤打</th><td>直接輸入注音符號，例如 <kbd>`</kbd> <kbd>1</kbd><kbd>q</kbd><kbd>a</kbd> 是 ㄅㄆㄇ。</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 class="fixhead">改字：電腦和手機同一套</h3>
+      <p class="fixnote">整句打完會自動轉成中文。正在改的詞會標出來（電腦是粗底線，手機是底色），候選第 1 個永遠是那個詞原本自動選的結果。</p>
+      <div class="tablebox">
+        <table class="keytable fixtable">
+          <thead><tr><th>要做的事</th><th>電腦</th><th>手機</th></tr></thead>
+          <tbody>
+            <tr><th>到前／後一個詞</th><td><kbd>Shift</kbd>＋<kbd>Tab</kbd>／<kbd>Tab</kbd></td><td>候選列兩端的 <kbd>‹</kbd> <kbd>›</kbd></td></tr>
+            <tr><th>換成別的字詞</th><td>數字，或 <kbd>←</kbd> <kbd>→</kbd> 再按 <kbd>Space</kbd></td><td>點候選</td></tr>
+            <tr><th>選錯了，還原</th><td>回到那個詞按 <kbd>1</kbd></td><td>按 <kbd>‹</kbd> 回到那個詞，點第 1 個</td></tr>
+            <tr><th>忘掉學錯的詞</th><td><kbd>Option</kbd>／<kbd>Alt</kbd>＋數字</td><td>長按候選</td></tr>
+            <tr><th>送出</th><td><kbd>Space</kbd> 或 <kbd>Enter</kbd></td><td>空白或 ⏎</td></tr>
           </tbody>
         </table>
       </div>
