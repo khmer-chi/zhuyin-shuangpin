@@ -208,16 +208,7 @@ pub unsafe extern "C" fn zsp_session_input(s: *mut Session, key: u32) -> i32 {
 #[no_mangle]
 pub unsafe extern "C" fn zsp_session_backspace(s: *mut Session) -> i32 {
     let Some(s) = s.as_mut() else { return 0 };
-    with(|g| {
-        // Delete right after a pick takes it back, which changes what was learned
-        let undo = s.can_undo_pick();
-        let r = s.backspace(&mut g.engine);
-        if undo {
-            save(g);
-        }
-        r as i32
-    })
-    .unwrap_or(0)
+    with(|g| s.backspace(&g.engine) as i32).unwrap_or(0)
 }
 
 /// # Safety

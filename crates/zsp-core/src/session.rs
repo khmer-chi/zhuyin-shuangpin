@@ -28,18 +28,6 @@ pub struct Session {
     focus: Option<usize>,
     /// Some while in symbol mode: the symbols typed so far
     symbols: Option<String>,
-    /// picks that Delete can take back, most recent last
-    undo: Vec<Undo>,
-}
-
-/// What a pick changed, so Delete right after it can put things back.
-#[derive(Debug)]
-struct Undo {
-    pins: Vec<Pin>,
-    focus: Option<usize>,
-    /// the learned word and the syllables it was learned for
-    word: String,
-    syls: Vec<Syllable>,
 }
 
 impl Session {
@@ -96,24 +84,10 @@ impl Session {
         self.keys = next;
         // typing goes on at the end
         self.focus = None;
-        self.undo.clear();
         true
     }
 
-    /// True when the next Delete would take back a pick instead of deleting keys.
-    pub fn can_undo_pick(&self) -> bool {
-        !self.undo.is_empty()
-    }
-
-    /// Delete: right after picking a candidate, take the pick back (and what it
-    /// taught the engine); otherwise delete the last character.
-    pub fn backspace(&mut self, engine: &mut Engine) -> bool {
-        if let Some(u) = self.undo.pop() {
-            engine.unlearn(&u.word, &u.syls);
-            self.pins = u.pins;
-            self.focus = u.focus;
-            return true;
-        }
+    pub fn backspace(&mut self, engine: &Engine) -> bool {
         if let Some(buf) = &mut self.symbols {
             if buf.pop().is_none() {
                 self.symbols = None;
@@ -137,12 +111,10 @@ impl Session {
         let n = self.parse(engine).0.len();
         self.pins.retain(|p| p.0 + p.1 <= n);
         self.focus = None;
-        self.undo.clear();
         true
     }
 
     pub fn cancel(&mut self) {
-        self.undo.clear();
         self.keys.clear();
         self.pins.clear();
         self.focus = None;
@@ -202,7 +174,6 @@ impl Session {
         if let Some(&s) = starts.get(j) {
             self.focus = Some(s);
         }
-        self.undo.clear();
         true
     }
 
@@ -244,12 +215,6 @@ impl Session {
         }
         let cand = engine.candidates(span, index + 1).into_iter().nth(index)?;
         engine.learn(&cand.word, &syls[f..f + cand.len]);
-        self.undo.push(Undo {
-            pins: self.pins.clone(),
-            focus: self.focus,
-            word: cand.word.clone(),
-            syls: syls[f..f + cand.len].to_vec(),
-        });
         let end = f + cand.len;
         self.pins.retain(|p| p.0 + p.1 <= f || p.0 >= end);
         self.pins.push((f, cand.len, cand.word));
@@ -419,26 +384,6 @@ mod tests {
     }
 
     #[test]
-    fn delete_right_after_a_pick_takes_it_back() {
-        let mut e = engine();
-        let mut s = Session::new();
-        type_keys(&mut s, &e, "vswf"); // 中文
-        let before = s.preedit(&e);
-        let i = s.candidates(&e, 9).iter().position(|c| c == "鐘").unwrap();
-        assert_eq!(s.select(&mut e, i), None);
-        let k = vec!["ㄓㄨㄥ".to_string()];
-        assert_eq!(e.user.count("鐘", &k), 1);
-        assert!(s.can_undo_pick());
-        assert!(s.backspace(&mut e)); // takes back the pick, keeps the keys
-        assert_eq!(s.raw_keys(), "vswf");
-        assert_eq!(s.preedit(&e), before);
-        assert_eq!(e.user.count("鐘", &k), 0, "the wrong pick is not learned");
-        assert!(!s.can_undo_pick());
-        assert!(s.backspace(&mut e)); // now a normal delete
-        assert_eq!(s.raw_keys(), "vs");
-    }
-
-    #[test]
     fn backspace_drops_picks_past_the_end() {
         let mut e = engine();
         let mut s = Session::new();
@@ -447,23 +392,22 @@ mod tests {
         type_keys(&mut s, &e, "vswf");
         let i = s.candidates(&e, 9).iter().position(|w| w == "中").unwrap();
         s.select(&mut e, i);
-        s.move_focus(&e, 1); // moving on means Delete deletes again (no take-back)
-        assert!(s.backspace(&mut e)); // removes 文 (both keys): "vs", pick still valid
+        assert!(s.backspace(&e)); // removes 文 (both keys): "vs", pick still valid
         assert_eq!(s.preedit(&e), "中");
-        assert!(s.backspace(&mut e)); // removes 中: nothing left, pick dropped
+        assert!(s.backspace(&e)); // removes 中: nothing left, pick dropped
         assert!(!s.is_composing());
     }
 
     #[test]
     fn backspace_deletes_whole_character() {
-        let mut e = engine();
+        let e = engine();
         let mut s = Session::new();
         type_keys(&mut s, &e, "vswf2b"); // 中 文ˊ + dangling ㄅ
-        assert!(s.backspace(&mut e)); // dangling key only
+        assert!(s.backspace(&e)); // dangling key only
         assert_eq!(s.raw_keys(), "vswf2");
-        assert!(s.backspace(&mut e)); // 文 with its tone
+        assert!(s.backspace(&e)); // 文 with its tone
         assert_eq!(s.raw_keys(), "vs");
-        assert!(s.backspace(&mut e));
+        assert!(s.backspace(&e));
         assert_eq!(s.raw_keys(), "");
     }
 
@@ -533,10 +477,10 @@ mod tests {
         assert!(s.candidates(&e, 9).is_empty());
         assert_eq!(s.commit(&mut e), "ㄅㄆㄇ");
         type_keys(&mut s, &e, "`5j/");
-        assert!(s.backspace(&mut e));
+        assert!(s.backspace(&e));
         assert_eq!(s.commit(&mut e), "ㄓㄨ");
         type_keys(&mut s, &e, "`");
-        assert!(s.backspace(&mut e)); // leaves symbol mode
+        assert!(s.backspace(&e)); // leaves symbol mode
         assert!(!s.is_composing());
     }
 

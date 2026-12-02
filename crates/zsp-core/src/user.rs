@@ -49,20 +49,6 @@ impl UserDict {
         *self.map.entry(syls.to_vec()).or_default().entry(word.to_string()).or_default() += 1;
     }
 
-    /// Undo one `learn` (the count goes down by one; gone at zero).
-    pub fn unlearn(&mut self, word: &str, syls: &[String]) {
-        let Some(words) = self.map.get_mut(syls) else { return };
-        if let Some(c) = words.get_mut(word) {
-            *c -= 1;
-            if *c == 0 {
-                words.remove(word);
-            }
-        }
-        if words.is_empty() {
-            self.map.remove(syls);
-        }
-    }
-
     pub fn forget(&mut self, word: &str, syls: &[String]) -> bool {
         let Some(words) = self.map.get_mut(syls) else { return false };
         let removed = words.remove(word).is_some();
