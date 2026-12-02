@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>注音雙拼｜每個字只按兩下的注音輸入法</title>
-<meta name="description" content="給注音使用者的雙拼輸入法：每個字兩鍵、畫面照樣顯示注音、選字會學習、資料留在自己的裝置。支援自然碼、小鶴、微軟雙拼與大千式鍵位。">
+<meta name="description" content="給注音使用者的雙拼輸入法：每個字兩鍵、畫面照樣顯示注音、選字會學習、資料留在自己的裝置。支援自然碼、小鶴、微軟雙拼與大千式鍵位，也能切成一般注音。">
 <meta property="og:title" content="注音雙拼">
 <meta property="og:description" content="每個字只按兩下的注音輸入法。">
 <meta property="og:image" content="https://zhuyin.taiwan.im/icon.webp">
@@ -120,7 +120,7 @@ section > .wrap > header p { color: var(--muted); }
       <div class="points">
         <div><span class="n">2 鍵</span><h3>每個字固定兩鍵</h3><p>「中」是 ㄓ＋ㄨㄥ，「天」是 ㄊ＋ㄧㄢ。聲調可以不打，系統會從前後文選字。</p></div>
         <div><span class="n">ㄅㄆㄇ</span><h3>畫面照樣是注音</h3><p>按鍵換了位置，看到的還是注音，不用學拼音。</p></div>
-        <div><span class="n">4 種</span><h3>四種鍵位可選</h3><p>自然碼、小鶴、微軟雙拼與大千式，從選單列一鍵切換，學過的字詞每種鍵位都通用。</p></div>
+        <div><span class="n">5 種</span><h3>五種鍵位可選</h3><p>自然碼、小鶴、微軟雙拼與大千式雙拼，還有一般的注音（大千）模式，隨時切換，學過的字詞每種鍵位都通用。</p></div>
         <div><span class="n">本機</span><h3>資料留在你的裝置</h3><p>選字、學詞都在本機運算，不會上傳你打的內容。</p></div>
       </div>
     </div>
@@ -168,7 +168,7 @@ section > .wrap > header p { color: var(--muted); }
           <li><div><b>執行安裝檔</b><span class="sub">輸入法會裝到 <span class="path">~/Library/Input Methods</span>，不需要管理員密碼。</span></div></li>
           <li><div><b>加入輸入法</b><span class="sub">打開 <span class="path">系統設定 → 鍵盤 → 輸入方式 → 編輯…</span>，按左下角「＋」，在「繁體中文」裡選「注音雙拼」。</span></div></li>
           <li><div><b>切換到注音雙拼</b><span class="sub">選單列出現 <span class="kbd">ㄓ</span> 就是在用注音雙拼。用 <kbd>Control</kbd>＋<kbd>Space</kbd> 或 🌐 鍵切換輸入法。</span></div></li>
-          <li><div><b>選鍵位</b><span class="sub">點選單列的 <span class="kbd">ㄓ</span> →「鍵位方案」，選自然碼（預設）、小鶴、微軟雙拼或大千式。換了立刻生效，也會記住。</span></div></li>
+          <li><div><b>選鍵位</b><span class="sub">點選單列的 <span class="kbd">ㄓ</span> →「鍵位方案」，選自然碼（預設）、小鶴、微軟雙拼、大千式，或一般注音。換了立刻生效，也會記住。</span></div></li>
           <li><div><b>開始打字</b><span class="sub">不熟鍵位的話，先到 <a href="/practice">練習頁</a> 看鍵位圖、練常用字。</span></div></li>
         </ol>
         <p class="note">資料放在 <span class="path">~/Library/Application Support/ZhuyinShuangpin</span>：學過的字詞在 user.json，放一份自訂的 scheme.json 就能用自己的鍵位（選單裡會出現「自訂」）。</p>
@@ -231,6 +231,7 @@ section > .wrap > header p { color: var(--muted); }
     <div class="wrap">
       <header><h2>常見問題</h2></header>
       <div class="faq">
+        <details><summary>還沒學雙拼，可以先用一般注音嗎？</summary><p>可以。鍵位方案選「注音（大千）」，就跟一般注音輸入法一樣一鍵一個符號：空白是一聲（再按一次送出），選字用 <kbd>Shift</kbd>＋數字。之後想練雙拼再切回來，學過的字詞兩邊通用。</p></details>
         <details><summary>我只會注音，不會拼音，可以用嗎？</summary><p>可以。鍵位是從拼音雙拼來的，但你只要記「哪個注音在哪個鍵」，畫面上看到的都是注音。練習頁的鍵位圖直接標注音。</p></details>
         <details><summary>沒有聲母的字（例如「安」「我」）怎麼打？</summary><p>第一鍵用該鍵位方案規定的零聲母鍵。以自然碼為例：ㄚ 打 <kbd>a</kbd><kbd>a</kbd>、ㄢ 打 <kbd>a</kbd><kbd>n</kbd>，ㄨㄛ「我」打 <kbd>w</kbd><kbd>o</kbd>。練習頁可以查每個字的按法。</p></details>
         <details><summary>聲調一定要打嗎？</summary><p>不用。大多數情況系統會從前後文選對字；遇到同音字太多時，在字後面按 <kbd>Shift</kbd>＋數字補上聲調就好；手機按字母上面那排 ˉ ˊ ˇ ˋ ˙。</p></details>

@@ -168,6 +168,8 @@ pub struct Controller {
     shift_tap: bool,
     /// 數字鍵打聲調: plain digits type tones and Shift + digit picks
     pub tone_digits: bool,
+    /// the scheme types symbols with the digits (注音 / 大千式): plain digits are input
+    pub digit_symbols: bool,
 }
 
 impl Controller {
@@ -242,6 +244,7 @@ impl Controller {
             _ if self.english => false,
             _ if composing => true,
             Key::Letter(_) => !m.shift,
+            Key::Digit(_) if self.digit_symbols && !m.shift => true,
             Key::Digit(d) => m.shift && full_width(shifted((b'0' + d) as char)).is_some(),
             Key::Punct(_) => true,
             _ => false,
@@ -318,6 +321,10 @@ impl Controller {
             Key::Space => {
                 if self.moved && self.highlight < self.page_candidates().len() {
                     self.select(e, self.page * PAGE + self.highlight)
+                } else if self.session.input(e, ' ') {
+                    // 注音: space is the first tone when the last syllable has none
+                    self.refresh(e);
+                    Outcome::eaten()
                 } else {
                     self.commit(e)
                 }
@@ -344,12 +351,13 @@ impl Controller {
             }
             Key::Digit(d) if composing => {
                 let c = (b'0' + d) as char;
-                if m.shift != self.tone_digits {
+                let digits_in = self.tone_digits || self.digit_symbols;
+                if m.shift != digits_in {
                     // Shift + digit = tone (plain digit with 數字鍵打聲調)
                     return if self.session.input(e, c) {
                         self.refresh(e);
                         Outcome::eaten()
-                    } else if self.tone_digits {
+                    } else if digits_in {
                         // not a tone here: send the sentence, then the digit
                         let mut o = self.commit(e);
                         o.commit.push(c);
@@ -382,6 +390,13 @@ impl Controller {
                 }
                 self.typed(e, c, m, composing)
             }
+            // 注音 keyboards have ㄝ ㄡ on , . : Shift gives the comma and full stop
+            Key::Punct(p @ (',' | '.')) if m.shift && e.scheme.uses_key(p) => {
+                let mut o = if composing { self.commit(e) } else { Outcome::eaten() };
+                o.commit.push(if p == ',' { '，' } else { '。' });
+                o.eaten = true;
+                o
+            }
             Key::Punct(p) => self.typed(e, if m.shift { shifted(p) } else { p }, m, composing),
             Key::Shift | Key::Modifier => Outcome::default(),
             Key::Other => Outcome { eaten: composing, ..Default::default() },
@@ -410,7 +425,7 @@ impl Controller {
     /// go to the core; otherwise full-width punctuation or pass-through.
     fn typed(&mut self, e: &mut Engine, c: char, m: Mods, composing: bool) -> Outcome {
         let upper = c.is_ascii_uppercase();
-        if !upper && !(c.is_ascii_digit() && !composing) && self.session.input(e, c) {
+        if !upper && !(c.is_ascii_digit() && !composing && !self.digit_symbols) && self.session.input(e, c) {
             self.refresh(e);
             return Outcome::eaten();
         }
@@ -669,6 +684,25 @@ mod tests {
         let before = c.focus(&e);
         assert!(c.key_down(&mut e, Key::Tab, NONE).eaten);
         assert_ne!(c.focus(&e), before);
+    }
+
+    #[test]
+    fn zhuyin_scheme_types_symbols_on_every_key() {
+        let (scheme, _) = Scheme::compile(&zsp_core::preset("zhuyin").unwrap());
+        let tsv = "中\tㄓㄨㄥ\t900\n文\tㄨㄣ\t800\n";
+        let mut e = Engine::new(scheme, Dictionary::from_tsv(tsv).unwrap(), UserDict::default());
+        let mut c = Controller { digit_symbols: true, ..Default::default() };
+        assert!(c.wants(Key::Digit(5), NONE));
+        for k in [Key::Digit(5), Key::Letter('j'), Key::Punct('/')] {
+            assert!(c.key_down(&mut e, k, NONE).eaten); // ㄓ ㄨ ㄥ
+        }
+        assert!(c.key_down(&mut e, Key::Space, NONE).eaten); // first tone, still composing
+        assert!(c.is_composing());
+        for k in [Key::Letter('j'), Key::Letter('p'), Key::Digit(6)] {
+            c.key_down(&mut e, k, NONE); // ㄨㄣˊ
+        }
+        assert_eq!(c.key_down(&mut e, Key::Space, NONE).commit, "中文");
+        assert_eq!(c.key_down(&mut e, Key::Punct(','), SHIFT).commit, "，");
     }
 
     #[test]

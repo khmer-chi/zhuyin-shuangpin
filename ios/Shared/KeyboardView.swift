@@ -144,11 +144,22 @@ final class KeyboardView: UIView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    var preferredHeight: CGFloat { Self.barHeight + 4 * Self.rowHeight(for: traitCollection) + 6 }
+    /// 注音 layout: Zhuyin symbols on the digits and , . / ; - too (a fifth row)
+    private var zhuyinLayout: Bool { SchemeLabels.labels(for: ZspEngine.currentScheme)["1"] != nil }
+
+    var preferredHeight: CGFloat {
+        Self.barHeight + CGFloat(zhuyinLayout ? 5 : 4) * Self.rowHeight(for: traitCollection) + 6
+    }
 
     // MARK: layout of keys
 
     private func letterRows() -> [[Character]] {
+        if zhuyinLayout {
+            // like a Zhuyin keyboard; in English the digit row stays so the height doesn't jump
+            return logic.chinese
+                ? [Array("1234567890-"), Array("qwertyuiop"), Array("asdfghjkl;"), Array("zxcvbnm,./")]
+                : [Array("1234567890"), Array("qwertyuiop"), Array("asdfghjkl"), Array("zxcvbnm")]
+        }
         var rows: [[Character]] = [Array("qwertyuiop"), Array("asdfghjkl"), Array("zxcvbnm")]
         // 微軟雙拼 puts ㄧㄥ on ;
         if logic.chinese && SchemeLabels.labels(for: ZspEngine.currentScheme)[";"] != nil {
@@ -166,12 +177,15 @@ final class KeyboardView: UIView {
         keys.flatMap { $0 }.forEach { $0.removeFromSuperview() }
         keys = []
         let rows = logic.layer == .letters ? letterRows() : symbolRows()
+        let chineseZhuyin = logic.layer == .letters && logic.chinese && zhuyinLayout
         for (i, row) in rows.enumerated() {
             var caps = row.map { KeyCap(action: .char($0)) }
-            if i == 2 {
-                let left = KeyCap(action: logic.layer == .letters ? .shift : .layer(.letters))
-                left.isSpecial = true
-                caps.insert(left, at: 0)
+            if i == rows.count - 1 {
+                if !chineseZhuyin { // no capitals in Chinese 注音, and no room
+                    let left = KeyCap(action: logic.layer == .letters ? .shift : .layer(.letters))
+                    left.isSpecial = true
+                    caps.insert(left, at: 0)
+                }
                 let del = KeyCap(action: .backspace)
                 del.isSpecial = true
                 caps.append(del)
@@ -216,9 +230,7 @@ final class KeyboardView: UIView {
         for cap in keys.flatMap({ $0 }) {
             switch cap.action {
             case .char(let c):
-                if logic.layer == .letters && logic.chinese && c.isLetter {
-                    cap.setZhuyin(letter: c, labels: labels[c] ?? KeyLabels())
-                } else if logic.layer == .letters && logic.chinese && c == ";" {
+                if logic.layer == .letters && logic.chinese && (c.isLetter || labels[c] != nil) {
                     cap.setZhuyin(letter: c, labels: labels[c] ?? KeyLabels())
                 } else if c.isLetter {
                     cap.setPlain(logic.shift ? c.uppercased() : String(c))
@@ -275,7 +287,9 @@ final class KeyboardView: UIView {
 
         let rowH = Self.rowHeight(for: traitCollection)
         let side: CGFloat = 3
-        let unit = (w - side * 2) / 10
+        // columns: 10, or 11 for the 注音 rows (1234567890-)
+        let cols = CGFloat(max(10, keys.dropLast().map { $0.filter { !$0.isSpecial }.count }.max() ?? 10))
+        let unit = (w - side * 2) / cols
         var y = Self.barHeight + 3
         for (i, row) in keys.enumerated() {
             var widths: [CGFloat]
@@ -283,12 +297,13 @@ final class KeyboardView: UIView {
                 // bottom row: layer, [globe], 中英, space, enter
                 let fixed: [CGFloat] = showsGlobe ? [1.3, 1.2, 1.2] : [1.3, 1.3]
                 let enter: CGFloat = 2.2
-                let space = 10 - fixed.reduce(0, +) - enter
+                let space = cols - fixed.reduce(0, +) - enter
                 widths = (fixed + [space, enter]).map { $0 * unit }
-            } else if i == 2 {
-                let n = CGFloat(row.count - 2)
-                let special = (10 - n) / 2
-                widths = [special * unit] + Array(repeating: unit, count: row.count - 2) + [special * unit]
+            } else if row.contains(where: { $0.isSpecial }) {
+                // shift / delete share what the letters leave
+                let n = CGFloat(row.filter { !$0.isSpecial }.count)
+                let special = max(1, (cols - n) / CGFloat(row.filter { $0.isSpecial }.count))
+                widths = row.map { $0.isSpecial ? special * unit : unit }
             } else {
                 widths = Array(repeating: unit, count: row.count)
             }

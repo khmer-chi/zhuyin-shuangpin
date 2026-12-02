@@ -1,8 +1,12 @@
 //! Key scheme: turns key strokes into toneless Zhuyin syllables.
 //!
-//! Every syllable is exactly two keys: the first key is the initial (聲母), or for
-//! syllables without an initial, the first Zhuyin symbol of the final; the second
-//! key is the whole final (介音＋韻母). An optional third key adds the tone.
+//! 雙拼 schemes: every syllable is exactly two keys: the first key is the initial
+//! (聲母), or for syllables without an initial, the first Zhuyin symbol of the final;
+//! the second key is the whole final (介音＋韻母). An optional third key adds the tone.
+//!
+//! 注音 schemes (`"kind": "zhuyin"`): one key per Zhuyin symbol, as on a normal
+//! Zhuyin keyboard. A syllable ends at a tone key, or where the next symbol can't
+//! continue it (ㄓㄨ + ㄥ continues, ㄓㄨㄥ + ㄨ starts a new syllable).
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,6 +25,9 @@ pub fn daqian_symbol(key: char) -> Option<char> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SchemeConfig {
     pub name: String,
+    /// "zhuyin" = one key per symbol (init + single-symbol fin entries); default 雙拼
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
     /// initial (ㄅ…ㄙ) → key
     pub init: HashMap<String, String>,
     /// first symbol of a final, used when the syllable has no initial → key
@@ -91,6 +98,53 @@ pub struct Scheme {
     encode: HashMap<String, (char, char)>,
     first_keys: HashSet<char>,
     tone_keys: HashMap<char, u8>,
+    /// Some for 注音 schemes
+    zhuyin: Option<ZhuyinKeys>,
+}
+
+/// One key per Zhuyin symbol.
+struct ZhuyinKeys {
+    key_sym: HashMap<char, char>,
+    sym_key: HashMap<char, char>,
+    /// every syllable, and every prefix of one
+    valid: HashSet<String>,
+    prefixes: HashSet<String>,
+}
+
+impl ZhuyinKeys {
+    fn compile(cfg: &SchemeConfig, conflicts: &mut Vec<Conflict>) -> ZhuyinKeys {
+        let mut key_sym: HashMap<char, char> = HashMap::new();
+        let mut sym_key: HashMap<char, char> = HashMap::new();
+        let singles = cfg.init.iter().chain(cfg.fin.iter()).chain(cfg.zero.iter());
+        let mut pairs: Vec<_> = singles.filter(|(z, _)| z.chars().count() == 1).collect();
+        pairs.sort();
+        for (z, k) in pairs {
+            let (Some(sym), Some(key)) = (z.chars().next(), one_key(k)) else { continue };
+            if let Some(&other) = key_sym.get(&key) {
+                if other != sym {
+                    conflicts.push(Conflict::Duplicate { keys: (key, key), a: other.to_string(), b: z.clone() });
+                    continue;
+                }
+            }
+            key_sym.insert(key, sym);
+            sym_key.insert(sym, key);
+        }
+        let mut valid = HashSet::new();
+        let mut prefixes = HashSet::new();
+        for (initial, fin) in crate::inventory::syllables() {
+            let zy = format!("{initial}{fin}");
+            if let Some(missing) = zy.chars().find(|c| !sym_key.contains_key(c)) {
+                conflicts.push(Conflict::Missing { syllable: zy, slot: missing.to_string() });
+                continue;
+            }
+            let chars: Vec<char> = zy.chars().collect();
+            for n in 1..=chars.len() {
+                prefixes.insert(chars[..n].iter().collect::<String>());
+            }
+            valid.insert(zy);
+        }
+        ZhuyinKeys { key_sym, sym_key, valid, prefixes }
+    }
 }
 
 fn one_key(s: &str) -> Option<char> {
@@ -132,8 +186,9 @@ impl Scheme {
         let mut decode = HashMap::new();
         let mut encode = HashMap::new();
         let mut conflicts = Vec::new();
+        let zhuyin = (cfg.kind == "zhuyin").then(|| ZhuyinKeys::compile(cfg, &mut conflicts));
 
-        for (initial, fin) in crate::inventory::syllables() {
+        for (initial, fin) in if zhuyin.is_none() { crate::inventory::syllables() } else { Vec::new() } {
             let zy = format!("{initial}{fin}");
             let codes: Vec<(char, char)> = if !cfg.syllables.is_empty() {
                 match cfg.syllables.get(&zy) {
@@ -168,7 +223,10 @@ impl Scheme {
             encode.insert(zy, codes[0]);
         }
 
-        let first_keys: HashSet<char> = decode.keys().map(|k| k.0).collect();
+        let first_keys: HashSet<char> = match &zhuyin {
+            Some(z) => z.key_sym.keys().copied().collect(),
+            None => decode.keys().map(|k| k.0).collect(),
+        };
         let mut tone_keys = HashMap::new();
         let mut tones: Vec<_> = cfg.tone.iter().collect();
         tones.sort();
@@ -181,11 +239,18 @@ impl Scheme {
             }
         }
 
-        (Scheme { name: cfg.name.clone(), decode, encode, first_keys, tone_keys }, conflicts)
+        (Scheme { name: cfg.name.clone(), decode, encode, first_keys, tone_keys, zhuyin }, conflicts)
+    }
+
+    pub fn is_zhuyin(&self) -> bool {
+        self.zhuyin.is_some()
     }
 
     /// Parse a whole key string into syllables.
     pub fn parse(&self, input: &str) -> Result<Vec<Syllable>, ParseError> {
+        if let Some(z) = &self.zhuyin {
+            return self.parse_zhuyin(z, input);
+        }
         let mut out: Vec<Syllable> = Vec::new();
         let mut pending: Option<(usize, char)> = None;
         for (pos, c) in input.chars().map(|c| c.to_ascii_lowercase()).enumerate() {
@@ -214,8 +279,70 @@ impl Scheme {
         Ok(out)
     }
 
+    fn parse_zhuyin(&self, z: &ZhuyinKeys, input: &str) -> Result<Vec<Syllable>, ParseError> {
+        let mut out: Vec<Syllable> = Vec::new();
+        // the syllable being typed: its symbols and where it started
+        let mut cur = String::new();
+        let mut start = (0, ' ');
+        let close = |cur: &mut String, start: (usize, char), next: (usize, char), out: &mut Vec<Syllable>| {
+            if z.valid.contains(cur.as_str()) {
+                out.push(Syllable { zhuyin: std::mem::take(cur), tone: None });
+                Ok(())
+            } else {
+                Err(ParseError::InvalidPair { pos: start.0, keys: (start.1, next.1) })
+            }
+        };
+        let mut last = (0, ' ');
+        for (pos, c) in input.chars().map(|c| c.to_ascii_lowercase()).enumerate() {
+            last = (pos, c);
+            if let Some(&t) = self.tone_keys.get(&c) {
+                if !cur.is_empty() {
+                    close(&mut cur, start, (pos, c), &mut out)?;
+                }
+                match out.last_mut() {
+                    Some(l) if l.tone.is_none() => l.tone = Some(t),
+                    _ => return Err(ParseError::StrayTone { pos, key: c }),
+                }
+                continue;
+            }
+            let Some(&sym) = z.key_sym.get(&c) else { return Err(ParseError::NotAFirstKey { pos, key: c }) };
+            let mut next = cur.clone();
+            next.push(sym);
+            if z.prefixes.contains(&next) {
+                if cur.is_empty() {
+                    start = (pos, c);
+                }
+                cur = next;
+                continue;
+            }
+            if !cur.is_empty() {
+                close(&mut cur, start, (pos, c), &mut out)?;
+            }
+            if !z.prefixes.contains(&sym.to_string()) {
+                return Err(ParseError::NotAFirstKey { pos, key: c });
+            }
+            cur.push(sym);
+            start = (pos, c);
+        }
+        if !cur.is_empty() && !z.valid.contains(&cur) {
+            return Err(ParseError::Incomplete { pos: last.0, key: last.1 });
+        }
+        if !cur.is_empty() {
+            out.push(Syllable { zhuyin: cur, tone: None });
+        }
+        Ok(out)
+    }
+
+    /// Keys typed for a syllable (without its tone).
+    pub fn key_count(&self, zhuyin: &str) -> usize {
+        if self.zhuyin.is_some() { zhuyin.chars().count() } else { 2 }
+    }
+
     /// Zhuyin symbols a first key can start, in Zhuyin order (自然碼: v → [ㄓ], a → [ㄚ ㄞ ㄢ ㄠ ㄤ]).
     pub fn first_key_symbols(&self, key: char) -> Vec<char> {
+        if let Some(z) = &self.zhuyin {
+            return z.key_sym.get(&key).copied().into_iter().collect();
+        }
         let mut syms: Vec<char> =
             self.encode.iter().filter(|(_, code)| code.0 == key).filter_map(|(zy, _)| zy.chars().next()).collect();
         syms.sort_unstable();
@@ -231,16 +358,28 @@ impl Scheme {
         }
     }
 
+    /// True if `key` types a syllable part or a tone (not counting space).
+    pub fn uses_key(&self, key: char) -> bool {
+        let k = key.to_ascii_lowercase();
+        k != ' ' && (self.first_keys.contains(&k) || self.tone_keys.contains_key(&k) || self.decode.keys().any(|p| p.1 == k))
+    }
+
     pub fn is_tone_key(&self, key: char) -> bool {
         self.tone_keys.contains_key(&key)
     }
 
     /// Keys for a toneless syllable, e.g. "ㄓㄨㄥ" → "5c".
     pub fn keys_for(&self, zhuyin: &str) -> Option<String> {
+        if let Some(z) = &self.zhuyin {
+            return z.valid.contains(zhuyin).then(|| zhuyin.chars().map(|c| z.sym_key[&c]).collect());
+        }
         self.encode.get(zhuyin).map(|(a, b)| format!("{a}{b}"))
     }
 
     pub fn syllable_count(&self) -> usize {
+        if let Some(z) = &self.zhuyin {
+            return z.valid.len();
+        }
         self.encode.len()
     }
 }
@@ -316,6 +455,41 @@ mod tests {
         assert!(matches!(s.parse("6"), Err(ParseError::StrayTone { .. })));
         // ㄅ + ㄨㄥ (c) is not a syllable
         assert!(matches!(s.parse("1c"), Err(ParseError::InvalidPair { .. })));
+    }
+
+    #[test]
+    fn zhuyin_one_key_per_symbol() {
+        let (s, conflicts) = Scheme::compile(&crate::preset("zhuyin").unwrap());
+        assert!(conflicts.is_empty(), "{conflicts:?}");
+        assert!(s.is_zhuyin());
+        assert_eq!(zy(&s, "5j/jp6"), ["ㄓㄨㄥ", "ㄨㄣ"]); // ㄓㄨㄥ ㄨㄣˊ, no tone on the first
+        assert_eq!(zy(&s, "5/"), ["ㄓㄥ"]);
+        assert_eq!(zy(&s, "5j/jp"), ["ㄓㄨㄥ", "ㄨㄣ"]);
+        assert_eq!(zy(&s, "vu0"), ["ㄒㄧㄢ"]); // greedy
+        assert_eq!(zy(&s, "vu 0"), ["ㄒㄧ", "ㄢ"]); // a tone splits it
+        assert_eq!(zy(&s, "5"), ["ㄓ"]); // 知
+        let t = s.parse("5j/ jp6").unwrap();
+        assert_eq!((t[0].tone, t[1].tone), (Some(1), Some(2)));
+        assert!(matches!(s.parse("r"), Err(ParseError::Incomplete { .. }))); // ㄐ needs more
+        assert!(matches!(s.parse("r8"), Err(ParseError::InvalidPair { .. }))); // ㄐㄚ
+        assert!(matches!(s.parse("6"), Err(ParseError::StrayTone { .. })));
+        assert_eq!(s.keys_for("ㄒㄧㄢ").unwrap(), "vu0");
+        assert_eq!(s.key_count("ㄒㄧㄢ"), 3);
+    }
+
+    #[test]
+    fn zhuyin_unfinished_syllables_are_one_key() {
+        // the session shows an unfinished syllable as one dangling key, so every
+        // unfinished prefix longer than one symbol must start with a finished one
+        let (s, _) = Scheme::compile(&crate::preset("zhuyin").unwrap());
+        let z = s.zhuyin.as_ref().unwrap();
+        for p in &z.prefixes {
+            let chars: Vec<char> = p.chars().collect();
+            if chars.len() > 1 && !z.valid.contains(p) {
+                let head: String = chars[..chars.len() - 1].iter().collect();
+                assert!(z.valid.contains(&head), "{p}");
+            }
+        }
     }
 
     #[test]

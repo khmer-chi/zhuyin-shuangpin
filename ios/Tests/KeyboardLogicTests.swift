@@ -33,6 +33,19 @@ final class KeyboardLogicTests: XCTestCase {
         XCTAssertEqual(host.marked, "")
     }
 
+    func testZhuyinSchemeTypesSymbolBySymbol() {
+        ZspEngine.setScheme("zhuyin")
+        defer { ZspEngine.setScheme("ziranma") }
+        let host = FakeHost()
+        let logic = KeyboardLogic()
+        logic.host = host
+        type("5j/ jp6", into: logic)    // ㄓㄨㄥ（一聲）ㄨㄣˊ
+        XCTAssertEqual(host.marked, "中文")
+        logic.tap(.space)               // the last syllable has a tone: space sends
+        XCTAssertEqual(host.text, "中文")
+        XCTAssertNotNil(SchemeLabels.labels(for: "zhuyin")["6"], "tone keys are labelled")
+    }
+
     func testCandidateTapAndBackspace() {
         let host = FakeHost()
         let logic = KeyboardLogic()

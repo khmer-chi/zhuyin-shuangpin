@@ -26,5 +26,7 @@ char *zsp_current_scheme(void);
 char *zsp_schemes(void);                  // "id\tname" per line
 int32_t zsp_tone_digits(void);            // 1 = plain digits type tones, Shift+digit picks; 0 = the reverse (default)
 void zsp_set_tone_digits(int32_t on);
+int32_t zsp_digit_keys(void);             // 1 = plain digits go to the input (tone setting, or 注音 symbols on digits)
+int32_t zsp_is_scheme_key(uint32_t key);  // 1 = the scheme types something with this key
 int32_t zsp_merge_user_file(const char *path); // merge another user.json in and save; 1 merged, 0 no file, -1 error
 void zsp_string_free(char *p);

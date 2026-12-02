@@ -100,6 +100,13 @@ enum ZspEngine {
         return take(zsp_current_scheme()) ?? "ziranma"
     }
 
+    /// True if the active scheme types something with this key (注音: digits, , . / ; -).
+    static func isSchemeKey(_ c: Character) -> Bool {
+        start()
+        guard let v = c.unicodeScalars.first?.value else { return false }
+        return zsp_is_scheme_key(v) != 0
+    }
+
     /// Switch scheme; the core also writes settings.json so the other process sees it.
     @discardableResult
     static func setScheme(_ id: String) -> Bool {

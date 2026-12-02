@@ -180,6 +180,20 @@ pub extern "C" fn zsp_tone_digits() -> i32 {
     with(|g| g.tone_digits as i32).unwrap_or(0)
 }
 
+/// 1 if the active scheme types something with `key` (a symbol, initial, final or tone key).
+#[no_mangle]
+pub extern "C" fn zsp_is_scheme_key(key: u32) -> i32 {
+    let Some(c) = char::from_u32(key) else { return 0 };
+    with(|g| g.engine.scheme.uses_key(c) as i32).unwrap_or(0)
+}
+
+/// 1 if plain digits go to the input (tones with 數字鍵打聲調, or a 注音 scheme whose
+/// symbols are on the digits); Shift + digit then picks a candidate.
+#[no_mangle]
+pub extern "C" fn zsp_digit_keys() -> i32 {
+    with(|g| (g.tone_digits || g.engine.scheme.uses_key('1')) as i32).unwrap_or(0)
+}
+
 /// Set whether plain digits type tones, and save it.
 #[no_mangle]
 pub extern "C" fn zsp_set_tone_digits(on: i32) {

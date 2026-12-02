@@ -157,9 +157,26 @@ pub fn key_labels(id: &str) -> String {
         v.sort_by_key(|z| (z.chars().count(), z.to_string()));
         v.join(" ")
     };
+    let marks = ["", "ˉ", "ˊ", "ˇ", "ˋ", "˙"];
+    let tone = |k: &str| -> String {
+        cfg.tone.iter().filter(|(_, key)| key.as_str() == k).filter_map(|(t, _)| t.parse::<usize>().ok()).map(|t| marks[t.min(5)]).collect()
+    };
+    // On 注音 layouts (symbols on the digits) the tone keys 3 4 6 7 are labelled with
+    // their marks. Other schemes keep tones off the drawn keyboard (it has a tone row).
+    let digit_layout = keys.iter().any(|k| k.chars().all(|c| c.is_ascii_digit()));
+    for t in cfg.tone.values() {
+        if digit_layout && t != " " && !keys.contains(t) {
+            keys.push(t.clone());
+        }
+    }
+    keys.sort();
     keys.iter()
         .filter(|k| k.as_str() != " ")
-        .map(|k| format!("{k}\t{}\t{}", pick(&cfg.init, k), pick(&cfg.fin, k)))
+        .map(|k| {
+            let fin = pick(&cfg.fin, k);
+            let fin = if fin.is_empty() { tone(k) } else { fin };
+            format!("{k}\t{}\t{fin}", pick(&cfg.init, k))
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -167,6 +184,14 @@ pub fn key_labels(id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_labels_mark_zhuyin_tone_keys_only() {
+        let z = key_labels("zhuyin");
+        assert!(z.lines().any(|l| l == "1\tㄅ\t"), "{z}");
+        assert!(z.lines().any(|l| l == "6\t\tˊ"), "{z}");
+        assert!(!key_labels("ziranma").lines().any(|l| l.starts_with(|c: char| c.is_ascii_digit())));
+    }
 
     fn tmp() -> PathBuf {
         let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();

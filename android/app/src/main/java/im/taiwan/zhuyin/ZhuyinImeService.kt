@@ -34,6 +34,8 @@ class ZhuyinImeService : InputMethodService() {
     private lateinit var nextWord: TextView
     private var candidates: List<String> = emptyList()
     private var english = false
+    /** the scheme puts Zhuyin symbols on the digits and , . / ; - (注音 / 大千式) */
+    private var digitLayout = false
     /** key-up events to swallow because we handled their key-down */
     private val consumed = mutableSetOf<Int>()
 
@@ -106,7 +108,9 @@ class ZhuyinImeService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         Native.reloadSettings() // the settings screen may have changed the scheme
-        keyboard.setLabels(Native.keyLabels(Native.currentScheme()))
+        val labels = Native.keyLabels(Native.currentScheme())
+        keyboard.setLabels(labels)
+        digitLayout = labels.lines().any { it.isNotEmpty() && it[0].isDigit() }
         Native.cancel()
         val cls = info.inputType and InputType.TYPE_MASK_CLASS
         val variation = info.inputType and InputType.TYPE_MASK_VARIATION
@@ -148,7 +152,8 @@ class ZhuyinImeService : InputMethodService() {
             Kind.CHAR -> typeChar(k.value[0])
             Kind.TEXT -> { commitComposition(); commit(k.value) }
             Kind.DEL -> delete()
-            Kind.SPACE -> if (Native.isComposing()) commitComposition() else commit(" ")
+            // 注音: space is the first tone when the last syllable has none; otherwise it sends
+            Kind.SPACE -> if (!Native.isComposing()) commit(" ") else if (Native.input(' '.code)) refresh() else commitComposition()
             Kind.ENTER -> if (Native.isComposing()) commitComposition() else enter()
             Kind.MODE -> {
                 commitComposition()
@@ -296,16 +301,28 @@ class ZhuyinImeService : InputMethodService() {
         val ch = event.unicodeChar.toChar()
         val handled = when {
             keyCode == KeyEvent.KEYCODE_DEL && composing -> { delete(); true }
-            (keyCode == KeyEvent.KEYCODE_SPACE || keyCode == KeyEvent.KEYCODE_ENTER) && composing -> {
-                commitComposition(); true
+            keyCode == KeyEvent.KEYCODE_SPACE && composing -> {
+                // 注音: the first tone while the last syllable has none
+                if (Native.input(' '.code)) refresh() else commitComposition()
+                true
+            }
+            keyCode == KeyEvent.KEYCODE_ENTER && composing -> { commitComposition(); true }
+            // 注音 layout: digits and , . / ; - are symbols; Shift + digit picks
+            digitLayout && !event.isShiftPressed && ch in "1234567890,./;-" && Native.input(ch.code) -> {
+                refresh(); true
+            }
+            digitLayout && composing && event.isShiftPressed && ch in "!@#$%^&*(" -> {
+                val i = "!@#$%^&*(".indexOf(ch)
+                if (i < candidates.size) pick(i)
+                true
             }
             keyCode == KeyEvent.KEYCODE_ESCAPE && composing -> { Native.cancel(); refresh(); true }
-            composing && ch in '1'..'9' && !event.isShiftPressed && candidates.isNotEmpty() -> {
+            !digitLayout && composing && ch in '1'..'9' && !event.isShiftPressed && candidates.isNotEmpty() -> {
                 val i = ch - '1'
                 if (i < candidates.size) pick(i)
                 true
             }
-            composing && event.isShiftPressed && ch in "!@#$%" -> {
+            !digitLayout && composing && event.isShiftPressed && ch in "!@#$%" -> {
                 // Shift + 1..5 on a US layout: tone
                 if (Native.input("12345"["!@#$%".indexOf(ch)].code)) refresh()
                 true

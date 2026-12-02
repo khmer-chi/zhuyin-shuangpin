@@ -57,7 +57,8 @@ final class KeyboardLogic {
                 host?.deleteBackward()
             }
         case .space:
-            if composer.isComposing { commit() } else { host?.insert(" ") }
+            // 注音: space is the first tone while the last syllable has none
+            if !composer.isComposing { host?.insert(" ") } else if composer.input(" ") { refreshComposition() } else { commit() }
         case .enter:
             if composer.isComposing { commit() } else { host?.insert("\n") }
         case .shift:
@@ -85,6 +86,11 @@ final class KeyboardLogic {
             if composer.input(lower) {
                 refreshComposition()
             }
+            return
+        }
+        // 注音 layout: digits and , . / ; - are symbols or tones too
+        if chinese && layer == .letters && ZspEngine.isSchemeKey(c) && composer.input(c) {
+            refreshComposition()
             return
         }
         // anything else ends the composition first

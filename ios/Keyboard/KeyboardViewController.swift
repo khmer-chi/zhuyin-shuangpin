@@ -33,6 +33,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
         keyboard.globeTarget = self
         keyboard.showsGlobe = needsInputModeSwitchKey
         keyboard.rebuild()
+        heightConstraint?.constant = keyboard.preferredHeight // 注音 has five rows
     }
 
     override func traitCollectionDidChange(_ previous: UITraitCollection?) {

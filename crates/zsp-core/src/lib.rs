@@ -23,9 +23,10 @@ pub const PRESETS: &[(&str, &str)] = &[
     ("xiaohe", include_str!("../../../schemes/xiaohe.json")),
     ("mspy", include_str!("../../../schemes/mspy.json")),
     ("daqian", include_str!("../../../schemes/daqian.json")),
+    ("zhuyin", include_str!("../../../schemes/zhuyin.json")),
 ];
 
-/// Load a built-in scheme by id (xiaohe 小鶴, ziranma 自然碼, mspy 微軟, daqian 大千式注音雙拼).
+/// Load a built-in scheme by id (xiaohe 小鶴, ziranma 自然碼, mspy 微軟, daqian 大千式注音雙拼, zhuyin 一般注音).
 pub fn preset(id: &str) -> Option<SchemeConfig> {
     PRESETS.iter().find(|(k, _)| *k == id).map(|(_, json)| SchemeConfig::from_json(json).expect("preset is valid JSON"))
 }

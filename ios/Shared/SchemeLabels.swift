@@ -6,11 +6,13 @@ struct SchemeInfo: Identifiable, Hashable {
     let name: String
 }
 
-/// The schemes offered on iOS. 大千式 uses digit keys, which the iOS layout doesn't have.
+/// The schemes offered on iOS. 大千式注音雙拼 is left out (its 2-key codes on a 5-row
+/// phone keyboard are more confusing than plain 注音).
 let iosSchemes: [SchemeInfo] = [
     SchemeInfo(id: "ziranma", name: "自然碼"),
     SchemeInfo(id: "xiaohe", name: "小鶴雙拼"),
     SchemeInfo(id: "mspy", name: "微軟雙拼"),
+    SchemeInfo(id: "zhuyin", name: "注音（大千）"),
 ]
 
 struct KeyLabels {
@@ -41,6 +43,14 @@ enum SchemeLabels {
             guard let k = key.lowercased().first else { continue }
             if !(out[k]?.finals.contains(zy) ?? false) {
                 out[k, default: KeyLabels()].finals.append(zy)
+            }
+        }
+        // 注音 layouts: label the tone keys (3 4 6 7) with their marks
+        if out["1"] != nil, let tones = obj["tone"] as? [String: String] {
+            let marks = ["1": "ˉ", "2": "ˊ", "3": "ˇ", "4": "ˋ", "5": "˙"]
+            for (t, key) in tones where key != " " {
+                guard let k = key.first, out[k] == nil, let m = marks[t] else { continue }
+                out[k] = KeyLabels(initials: [], finals: [m])
             }
         }
         cache[id] = out

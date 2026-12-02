@@ -27,7 +27,7 @@ targets:
       - Shared
       - path: ../schemes
         buildPhase: resources
-        includes: ["ziranma.json", "xiaohe.json", "mspy.json"]
+        includes: ["ziranma.json", "xiaohe.json", "mspy.json", "zhuyin.json"]
     dependencies:
       - target: ZhuyinKeyboard
       - framework: build/ZspFFI.xcframework
@@ -53,7 +53,7 @@ targets:
       - Shared
       - path: ../schemes
         buildPhase: resources
-        includes: ["ziranma.json", "xiaohe.json", "mspy.json"]
+        includes: ["ziranma.json", "xiaohe.json", "mspy.json", "zhuyin.json"]
       - path: build/Data
         buildPhase: resources
     dependencies:

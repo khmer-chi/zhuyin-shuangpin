@@ -114,6 +114,8 @@ class ZSPInputController: IMKInputController {
             if movedSelection, let s = candidatesWindow.selectedCandidateString()?.string,
                let i = candidates.firstIndex(of: s) {
                 select(i, client)
+            } else if zsp_session_input(session, 0x20) != 0 {
+                update(client) // 注音: space is the first tone when the last syllable has none
             } else {
                 commit(client)
             }
@@ -144,7 +146,7 @@ class ZSPInputController: IMKInputController {
         // Digits while composing: Shift + digit = tone, plain digit = pick a candidate
         // (the other way round with 數字鍵打聲調 on).
         if composing, let d = digitKeys[event.keyCode], let base = String(d).unicodeScalars.first {
-            let toneDigits = zsp_tone_digits() != 0
+            let toneDigits = zsp_digit_keys() != 0
             if flags.contains(.shift) != toneDigits {
                 if zsp_session_input(session, base.value) != 0 {
                     update(client)
@@ -164,8 +166,14 @@ class ZSPInputController: IMKInputController {
             // no candidates (symbol mode): the digit is input
         }
         // Letters (and, in symbol mode, the whole 大千 keyboard) go to the core.
-        if !c.isUppercase, !(c.isNumber && !composing), zsp_session_input(session, scalar.value) != 0 {
+        if !c.isUppercase, !(c.isNumber && !composing && zsp_digit_keys() == 0), zsp_session_input(session, scalar.value) != 0 {
             update(client)
+            return true
+        }
+        // 注音 keyboards have ㄝ ㄡ on , . : Shift gives the comma and full stop
+        if (c == "<" || c == ">"), zsp_is_scheme_key(c == "<" ? 0x2C : 0x2E) != 0 {
+            if composing { commit(client) }
+            insert(c == "<" ? "，" : "。", client)
             return true
         }
         if let p = fullWidth[c] {

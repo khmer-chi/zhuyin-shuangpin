@@ -66,6 +66,7 @@ impl TextService {
         let mut st = self.state()?;
         let mut store = store();
         st.ctl.tone_digits = store.tone_digits;
+        st.ctl.digit_symbols = store.engine.scheme.uses_key('1');
         let o = f(&mut st.ctl, &mut store.engine);
         if o.learned {
             store.save_user();

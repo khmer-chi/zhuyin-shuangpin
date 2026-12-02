@@ -99,7 +99,9 @@ impl Session {
         let (syls, pending) = self.parse(engine);
         let drop = match (pending, syls.last()) {
             (Some(_), _) => 1,
-            (None, Some(last)) => 2 + last.tone.is_some() as usize,
+            // 注音: one symbol at a time until the syllable has its tone
+            (None, Some(last)) if engine.scheme.is_zhuyin() && last.tone.is_none() => 1,
+            (None, Some(last)) => engine.scheme.key_count(&last.zhuyin) + last.tone.is_some() as usize,
             (None, None) => 1,
         };
         if self.keys.is_empty() {
@@ -546,6 +548,24 @@ mod tests {
         assert!(!s.input(&e, '4')); // a second tone is rejected
         type_keys(&mut s, &e, "wf2"); // 文 ㄨㄣˊ
         assert_eq!(s.commit(&mut e), "重文");
+    }
+
+    #[test]
+    fn zhuyin_mode_types_symbol_by_symbol() {
+        let (scheme, _) = Scheme::compile(&crate::preset("zhuyin").unwrap());
+        let mut e = Engine::new(scheme, Dictionary::from_tsv(crate::SAMPLE_DICT_TSV).unwrap(), UserDict::default());
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "5j/"); // ㄓㄨㄥ
+        assert!(s.input(&e, ' ')); // space = first tone while the syllable has none
+        assert!(!s.input(&e, ' ')); // then it's not a key: the shell commits
+        type_keys(&mut s, &e, "jp6"); // ㄨㄣˊ
+        assert_eq!(s.preedit(&e), "中文");
+        assert!(s.backspace(&e)); // a syllable with its tone goes whole
+        type_keys(&mut s, &e, "jp");
+        assert!(s.backspace(&e)); // without a tone: one symbol
+        assert_eq!(s.raw_keys(), "5j/ j");
+        type_keys(&mut s, &e, "p6");
+        assert_eq!(s.commit(&mut e), "中文");
     }
 
     #[test]

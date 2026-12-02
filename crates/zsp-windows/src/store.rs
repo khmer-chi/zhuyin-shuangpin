@@ -12,7 +12,7 @@ use zsp_core::{Bigram, Dictionary, Engine, Scheme, UserDict};
 
 /// Key scheme ids with their menu names.
 pub const SCHEMES: &[(&str, &str)] =
-    &[("ziranma", "自然碼"), ("xiaohe", "小鶴"), ("mspy", "微軟雙拼"), ("daqian", "大千式注音雙拼")];
+    &[("ziranma", "自然碼"), ("xiaohe", "小鶴"), ("mspy", "微軟雙拼"), ("daqian", "大千式注音雙拼"), ("zhuyin", "注音（大千）")];
 
 pub struct Store {
     pub engine: Engine,
