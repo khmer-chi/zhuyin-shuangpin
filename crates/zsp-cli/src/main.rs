@@ -12,10 +12,12 @@ struct Args {
     dict: Option<PathBuf>,
     user: PathBuf,
     eval: Option<PathBuf>,
+    lm: Option<PathBuf>,
+    lambda: Option<f64>,
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args { scheme: None, dict: None, user: PathBuf::from("user.json"), eval: None };
+    let mut a = Args { scheme: None, dict: None, user: PathBuf::from("user.json"), eval: None, lm: None, lambda: None };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
         let mut val = || it.next().ok_or(format!("{flag} 後面要接檔案路徑"));
@@ -24,8 +26,10 @@ fn parse_args() -> Result<Args, String> {
             "--dict" => a.dict = Some(val()?.into()),
             "--user" => a.user = val()?.into(),
             "--eval" => a.eval = Some(val()?.into()),
+            "--lm" => a.lm = Some(val()?.into()),
+            "--lambda" => a.lambda = Some(val()?.parse().map_err(|_| "--lambda 要接 0 到 1 的數字".to_string())?),
             "-h" | "--help" => {
-                println!("zsp [--scheme xiaohe|ziranma|mspy|daqian|鍵位.json] [--dict 詞庫.tsv] [--user 使用者詞庫.json]");
+                println!("zsp [--scheme ziranma|xiaohe|mspy|daqian|鍵位.json] [--dict 詞庫.tsv] [--lm 模型.arpa] [--lambda 0.8] [--user 使用者詞庫.json] [--eval 評估.tsv]");
                 std::process::exit(0);
             }
             other => return Err(format!("不認得的參數：{other}")),
@@ -52,7 +56,11 @@ fn build() -> Result<(Engine, PathBuf, Option<PathBuf>), String> {
     for c in &conflicts {
         eprintln!("鍵位衝突：{c:?}");
     }
-    let dict_text = match &args.dict {
+    // Without flags, use the locally built real data when it exists.
+    let local = |p: &str| Some(PathBuf::from(p)).filter(|p| p.exists());
+    let dict_path = args.dict.clone().or_else(|| local("data/generated/dict.tsv"));
+    let lm_path = args.lm.clone().or_else(|| local("data/raw/static_lm.arpa"));
+    let dict_text = match &dict_path {
         Some(p) => read(p)?,
         None => zsp_core::SAMPLE_DICT_TSV.to_string(),
     };
@@ -63,7 +71,16 @@ fn build() -> Result<(Engine, PathBuf, Option<PathBuf>), String> {
         UserDict::default()
     };
     println!("鍵位：{}（{} 個音節）  詞庫：{} 筆  使用者詞庫：{}", scheme.name, scheme.syllable_count(), dict.len(), args.user.display());
-    Ok((Engine::new(scheme, dict, user), args.user, args.eval))
+    let mut engine = Engine::new(scheme, dict, user);
+    if let Some(p) = &lm_path {
+        let lm = zsp_core::Bigram::from_arpa(&read(p)?)?;
+        println!("語言模型：{} 組 bigram", lm.len());
+        engine = engine.with_lm(lm);
+    }
+    if let Some(l) = args.lambda {
+        engine.lambda = l;
+    }
+    Ok((engine, args.user, args.eval))
 }
 
 fn show_syllables(e: &Engine, syls: &[Syllable]) -> String {
@@ -161,6 +178,11 @@ fn main() {
     }
 }
 
+/// Both forms are accepted in Taiwan usage, so the eval doesn't count them as errors.
+fn normalize(s: &str) -> String {
+    s.chars().map(|c| match c { '臺' => '台', '週' => '周', '裏' => '裡', other => other }).collect()
+}
+
 /// Eval file lines: <keys><TAB><expected sentence>. Reports character and sentence accuracy.
 fn run_eval(engine: &Engine, text: &str) {
     let (mut chars, mut right, mut sents, mut sents_right) = (0usize, 0usize, 0usize, 0usize);
@@ -170,12 +192,13 @@ fn run_eval(engine: &Engine, text: &str) {
             Ok(syls) => engine.convert(&syls).into_iter().map(|c| c.word).collect(),
             Err(e) => format!("（{e}）"),
         };
+        let (got, expected) = (normalize(&got), normalize(expected));
         let exp: Vec<char> = expected.chars().collect();
         let ok = got.chars().zip(&exp).filter(|(a, b)| a == *b).count();
         chars += exp.len();
         right += ok;
         sents += 1;
-        if got == expected {
+        if got == expected.as_str() {
             sents_right += 1;
             println!("  ✓ {expected}");
         } else {

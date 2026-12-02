@@ -4,11 +4,13 @@
 pub mod dict;
 pub mod engine;
 pub mod inventory;
+pub mod lm;
 pub mod scheme;
 pub mod user;
 
 pub use dict::Dictionary;
-pub use engine::{Candidate, Engine};
+pub use engine::{Candidate, Engine, DEFAULT_LAMBDA};
+pub use lm::Bigram;
 pub use scheme::{Conflict, ParseError, Scheme, SchemeConfig, Syllable};
 pub use user::UserDict;
 

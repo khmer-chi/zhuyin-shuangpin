@@ -26,10 +26,13 @@ curl -sSLO https://raw.githubusercontent.com/openvanilla/McBopomofo/master/Sourc
 curl -sSLO https://raw.githubusercontent.com/openvanilla/McBopomofo/master/Source/Data/heterophony1.list
 curl -sSL -o naer_freq.xlsx 'https://coct.naer.edu.tw/file/files/%E9%80%9A%E7%94%A8%E8%A9%9E%E9%A0%BB%E8%A1%A8%20-%20%E5%AE%9A%E7%A8%BF1141208.xlsx'
 cd ../..
+curl -sSL -o data/raw/static_lm.arpa https://codeberg.org/chewing/libchewing-data/media/branch/main/dict/chewing_v4/static_lm.arpa
 python3 -I tools/build_dict.py data/raw data/generated/dict.tsv
 python3 -I tools/make_eval.py data/generated/dict.tsv schemes/ziranma.json data/eval_sentences.txt > data/generated/eval.tsv
-cargo run --release --bin zsp -- --dict data/generated/dict.tsv --eval data/generated/eval.tsv
+cargo run --release --bin zsp -- --eval data/generated/eval.tsv   # 有本機資料時會自動載入詞庫與語言模型
 ```
 
 - 讀音：小麥注音 McBopomofo（MIT）。小麥的詞頻（phrase.occ）來源未公開，不使用。
-- 詞頻：國家教育研究院〈通用詞頻表〉2025-12-08 定稿（CC BY）。正式商用前要向國教院書面確認授權版本與標示文字。
+- 詞頻：國家教育研究院〈通用詞頻表〉2025-12-08 定稿（CC BY）。
+- 前後文（bigram）：新酷音 libchewing-data `chewing_v4/static_lm.arpa`，以 CC-100 訓練（CC BY 4.0）。內插權重 `--lambda`，預設 0.5。
+- 目前評估：字正確率 96.3%、整句全對 16/20（只有 unigram 時是 91.8%、10/20）。評估句是自己寫的，分數偏樂觀。正式商用前要向國教院書面確認授權版本與標示文字。

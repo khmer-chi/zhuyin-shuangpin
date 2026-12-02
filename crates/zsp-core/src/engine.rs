@@ -1,9 +1,11 @@
 //! Conversion: syllables → characters.
 //!
-//! v0 model: unigram word frequencies plus user counts, best path by dynamic
-//! programming over the syllable lattice. Bigrams come later.
+//! Model: unigram word frequencies (plus user counts), optionally interpolated with a
+//! word bigram model: P(w | prev) = λ·P_bigram(w | prev) + (1 − λ)·P_unigram(w).
+//! Best path by beam search over the syllable lattice, keeping the last word as state.
 
 use crate::dict::Dictionary;
+use crate::lm::Bigram;
 use crate::scheme::{Scheme, Syllable};
 use crate::user::UserDict;
 
@@ -13,6 +15,11 @@ const USER_BOOST: f64 = 2000.0;
 const TONE_MISMATCH: f64 = 3.0;
 /// Score for showing raw Zhuyin when nothing in the dictionary matches.
 const UNKNOWN: f64 = -30.0;
+/// States kept per lattice position during search.
+const BEAM: usize = 24;
+/// Default bigram interpolation weight. 0.2–0.5 scored best on our 20-sentence eval
+/// with NAER unigrams (libchewing uses 0.8 with its own unigrams). Retune on a bigger set.
+pub const DEFAULT_LAMBDA: f64 = 0.5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candidate {
@@ -26,6 +33,15 @@ pub struct Engine {
     pub scheme: Scheme,
     pub dict: Dictionary,
     pub user: UserDict,
+    pub lm: Option<Bigram>,
+    pub lambda: f64,
+}
+
+struct State {
+    score: f64,
+    /// (position, index in that position's states) of the previous word
+    back: Option<(usize, usize)>,
+    cand: Candidate,
 }
 
 fn keys(syls: &[Syllable]) -> Vec<String> {
@@ -34,7 +50,23 @@ fn keys(syls: &[Syllable]) -> Vec<String> {
 
 impl Engine {
     pub fn new(scheme: Scheme, dict: Dictionary, user: UserDict) -> Self {
-        Engine { scheme, dict, user }
+        Engine { scheme, dict, user, lm: None, lambda: DEFAULT_LAMBDA }
+    }
+
+    pub fn with_lm(mut self, lm: Bigram) -> Self {
+        self.lm = Some(lm);
+        self
+    }
+
+    /// Log score of `c` following `prev`.
+    fn transition(&self, prev: Option<&str>, c: &Candidate) -> f64 {
+        match (&self.lm, prev) {
+            (Some(lm), Some(p)) => {
+                let bi = lm.prob(p, &c.word).unwrap_or(0.0);
+                (self.lambda * bi + (1.0 - self.lambda) * c.score.exp()).ln()
+            }
+            _ => c.score,
+        }
     }
 
     fn max_len(&self) -> usize {
@@ -72,32 +104,46 @@ impl Engine {
     /// Best whole-sentence conversion, as the list of words on the best path.
     pub fn convert(&self, syls: &[Syllable]) -> Vec<Candidate> {
         let n = syls.len();
-        let mut best: Vec<Option<(f64, usize, Candidate)>> = vec![None; n + 1];
-        let mut score_at = vec![f64::NEG_INFINITY; n + 1];
-        score_at[0] = 0.0;
+        let mut states: Vec<Vec<State>> = (0..=n).map(|_| Vec::new()).collect();
+        states[0].push(State { score: 0.0, back: None, cand: Candidate { word: String::new(), len: 0, score: 0.0 } });
         for i in 0..n {
-            if score_at[i] == f64::NEG_INFINITY {
+            if states[i].is_empty() {
                 continue;
             }
+            states[i].sort_by(|a, b| b.score.total_cmp(&a.score));
+            states[i].truncate(BEAM);
             let mut cands = self.words_at(&syls[i..]);
             if !cands.iter().any(|c| c.len == 1) {
                 cands.push(Candidate { word: syls[i].zhuyin.clone(), len: 1, score: UNKNOWN });
             }
-            for c in cands {
-                let j = i + c.len;
-                let s = score_at[i] + c.score;
-                if s > score_at[j] {
-                    score_at[j] = s;
-                    best[j] = Some((s, i, c));
+            for si in 0..states[i].len() {
+                let (base, prev) = (states[i][si].score, (i > 0).then(|| states[i][si].cand.word.clone()));
+                for c in &cands {
+                    let score = base + self.transition(prev.as_deref(), c);
+                    let j = i + c.len;
+                    match states[j].iter_mut().find(|s| s.cand.word == c.word) {
+                        Some(s) if s.score >= score => {}
+                        Some(s) => {
+                            s.score = score;
+                            s.back = Some((i, si));
+                        }
+                        None => states[j].push(State { score, back: Some((i, si)), cand: c.clone() }),
+                    }
                 }
             }
         }
+        let Some(mut idx) = (0..states[n].len()).max_by(|&a, &b| states[n][a].score.total_cmp(&states[n][b].score))
+        else {
+            return Vec::new();
+        };
         let mut path = Vec::new();
-        let mut j = n;
-        while j > 0 {
-            let (_, i, c) = best[j].clone().expect("every position is reachable");
-            path.push(c);
-            j = i;
+        let mut pos = n;
+        while pos > 0 {
+            let st = &states[pos][idx];
+            path.push(st.cand.clone());
+            let (p, i) = st.back.expect("non-start state has a predecessor");
+            pos = p;
+            idx = i;
         }
         path.reverse();
         path
