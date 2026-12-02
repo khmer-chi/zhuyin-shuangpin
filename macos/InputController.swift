@@ -115,17 +115,10 @@ class ZSPInputController: IMKInputController {
             guard composing else { return false }
             if zsp_session_move(session, event.keyCode == 123 ? -1 : 1) != 0 { update(client) } else { NSSound.beep() }
             return true
-        case 125, 126:  // ↓ ↑ move the candidate highlight (the panel is one row, so step it sideways)
+        case 125, 126:  // ↓ ↑ move the highlight in the (vertical) candidate list
             guard composing else { return false }
-            let right = event.keyCode == 125
-            let arrow = String(UnicodeScalar(UInt16(right ? NSRightArrowFunctionKey : NSLeftArrowFunctionKey))!)
-            if let step = NSEvent.keyEvent(with: .keyDown, location: event.locationInWindow, modifierFlags: [],
-                                           timestamp: event.timestamp, windowNumber: event.windowNumber,
-                                           context: nil, characters: arrow, charactersIgnoringModifiers: arrow,
-                                           isARepeat: event.isARepeat, keyCode: right ? 124 : 123) {
-                candidatesWindow.interpretKeyEvents([step])
-                movedSelection = true
-            }
+            candidatesWindow.interpretKeyEvents([event])
+            movedSelection = true
             return true
         default:
             break

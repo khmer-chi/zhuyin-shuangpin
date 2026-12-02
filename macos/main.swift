@@ -12,6 +12,6 @@ let connectionName = Bundle.main.infoDictionary?["InputMethodConnectionName"] as
 guard let server = IMKServer(name: connectionName, bundleIdentifier: Bundle.main.bundleIdentifier) else {
     fatalError("ZhuyinShuangpin: cannot start IMKServer")
 }
-let candidatesWindow = IMKCandidates(server: server, panelType: kIMKSingleRowSteppingCandidatePanel)!
+let candidatesWindow = IMKCandidates(server: server, panelType: kIMKSingleColumnScrollingCandidatePanel)!
 
 NSApplication.shared.run()

@@ -10,6 +10,9 @@
 use crate::engine::{Candidate, Engine};
 use crate::scheme::{daqian_symbol, ParseError, Syllable};
 
+/// Longest phrase (in syllables) learned from consecutive picks.
+const MAX_PHRASE: usize = 6;
+
 /// Key that starts symbol mode.
 pub const SYMBOL_KEY: char = '`';
 
@@ -272,9 +275,20 @@ impl Session {
     fn finish(&mut self, engine: &mut Engine, syls: &[Syllable]) -> String {
         let segs = engine.convert_with(syls, &self.pins, &[]);
         let text: String = segs.iter().map(|c| c.word.as_str()).collect();
-        // A sentence the user corrected becomes a phrase, so it comes out right next time.
-        if !self.pins.is_empty() && segs.len() > 1 && text.chars().count() == syls.len() {
-            engine.learn(&text, syls);
+        // Words the user picked one after another become one phrase (課 + 金 → 課金),
+        // so it comes out whole next time. Only the picked run, not the whole sentence.
+        let mut i = 0;
+        while i < self.pins.len() {
+            let mut j = i + 1;
+            while j < self.pins.len() && self.pins[j].0 == self.pins[j - 1].0 + self.pins[j - 1].1 {
+                j += 1;
+            }
+            let (start, end) = (self.pins[i].0, self.pins[j - 1].0 + self.pins[j - 1].1);
+            if j - i > 1 && end - start <= MAX_PHRASE {
+                let phrase: String = self.pins[i..j].iter().map(|p| p.2.as_str()).collect();
+                engine.learn(&phrase, &syls[start..end]);
+            }
+            i = j;
         }
         self.cancel();
         text
@@ -350,6 +364,23 @@ mod tests {
         assert_eq!(s.select(&mut e, j).as_deref(), Some("中道"));
         type_keys(&mut s, &e, "vsdk");
         assert_eq!(s.preedit(&e), "中道");
+    }
+
+    #[test]
+    fn fixing_one_word_does_not_learn_the_sentence() {
+        let mut e = engine();
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "womztm"); // 我每天
+        s.move_focus(&e, -1);
+        s.move_focus(&e, -1);
+        s.move_focus(&e, 1);
+        let i = s.candidates(&e, 9).iter().position(|c| c == "美").unwrap();
+        s.select(&mut e, i);
+        let text = s.commit(&mut e);
+        assert_eq!(text.chars().nth(1), Some('美'));
+        let sylls = e.scheme.parse("womztm").unwrap();
+        let k: Vec<String> = sylls.iter().map(|x| x.zhuyin.clone()).collect();
+        assert_eq!(e.user.count(&text, &k), 0, "whole sentence must not be learned");
     }
 
     #[test]
