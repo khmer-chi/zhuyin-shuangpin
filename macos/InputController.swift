@@ -20,7 +20,12 @@ private var englishMode = false
 @objc(ZSPInputController)
 class ZSPInputController: IMKInputController {
     private let session = zsp_session_new()
+    /// candidates shown on the current page (at most `pageSize`)
     private var candidates: [String] = []
+    /// all candidates for the focused word, and which page of them is shown
+    private var allCandidates: [String] = []
+    private var page = 0
+    private let pageSize = 9
     /// Shift is down and no other key has been pressed since: releasing it is a tap.
     private var shiftTap = false
     /// The user moved the candidate highlight with ↑/↓, so Space picks it.
@@ -74,7 +79,7 @@ class ZSPInputController: IMKInputController {
         // Option + digit while composing: forget the learned candidate at that position.
         if flags.contains(.option), !flags.contains(.command), !flags.contains(.control), composing,
            let d = event.charactersIgnoringModifiers.flatMap({ Int($0) }), (1...9).contains(d) {
-            if zsp_session_forget(session, UInt32(d - 1)) != 0 { update(client) } else { NSSound.beep() }
+            if zsp_session_forget(session, UInt32(page * pageSize + d - 1)) != 0 { update(client) } else { NSSound.beep() }
             return true
         }
 
@@ -102,7 +107,7 @@ class ZSPInputController: IMKInputController {
                 commit(client)
             }
             return true
-        case 49:  // space: pick the highlighted candidate after ↑/↓, else commit the best conversion
+        case 49:  // space: pick the highlighted candidate after ← →, else commit the best conversion
             guard composing else { return false }
             if movedSelection, let s = candidatesWindow.selectedCandidateString()?.string,
                let i = candidates.firstIndex(of: s) {
@@ -111,14 +116,20 @@ class ZSPInputController: IMKInputController {
                 commit(client)
             }
             return true
-        case 123, 124:  // ← → move the focus to another word of the sentence
+        case 123, 124:  // ← → previous / next candidate
             guard composing else { return false }
-            if zsp_session_move(session, event.keyCode == 123 ? -1 : 1) != 0 { update(client) } else { NSSound.beep() }
-            return true
-        case 125, 126:  // ↓ ↑ move the highlight in the (vertical) candidate list
-            guard composing else { return false }
+            if candidates.isEmpty { NSSound.beep(); return true }
             candidatesWindow.interpretKeyEvents([event])
             movedSelection = true
+            return true
+        case 125, 126:  // ↓ ↑ next / previous page of candidates
+            guard composing else { return false }
+            let next = page + (event.keyCode == 125 ? 1 : -1)
+            if next >= 0, next * pageSize < allCandidates.count { showPage(next) } else { NSSound.beep() }
+            return true
+        case 48:  // Tab / Shift+Tab: move to the next / previous word of the sentence to fix it
+            guard composing else { return false }
+            if zsp_session_move(session, flags.contains(.shift) ? -1 : 1) != 0 { update(client) } else { NSSound.beep() }
             return true
         default:
             break
@@ -172,8 +183,15 @@ class ZSPInputController: IMKInputController {
                                 range: NSRange(location: Int(start), length: Int(len)))
         }
         client.setMarkedText(marked, selectionRange: NSRange(location: pre.utf16.count, length: 0), replacementRange: noRange)
-        candidates = pre.isEmpty ? [] : (take(zsp_session_candidates(session, 9)) ?? "")
+        allCandidates = pre.isEmpty ? [] : (take(zsp_session_candidates(session, UInt32(pageSize * 10))) ?? "")
             .split(separator: "\n").map(String.init)
+        showPage(0)
+    }
+
+    private func showPage(_ p: Int) {
+        page = p
+        movedSelection = false
+        candidates = Array(allCandidates.dropFirst(p * pageSize).prefix(pageSize))
         if candidates.isEmpty {
             candidatesWindow.hide()
         } else {
@@ -186,6 +204,8 @@ class ZSPInputController: IMKInputController {
         movedSelection = false
         client.insertText(text, replacementRange: noRange)
         candidates = []
+        allCandidates = []
+        page = 0
         candidatesWindow.hide()
     }
 
@@ -194,7 +214,8 @@ class ZSPInputController: IMKInputController {
     }
 
     private func select(_ index: Int, _ client: IMKTextInput) {
-        if let text = take(zsp_session_select(session, UInt32(index))) {
+        // `index` is on the current page
+        if let text = take(zsp_session_select(session, UInt32(page * pageSize + index))) {
             insert(text, client)
         } else {
             update(client)
