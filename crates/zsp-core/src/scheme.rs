@@ -8,6 +8,15 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+/// Bopomofo symbol on each key of the standard 大千 keyboard (used by the
+/// symbol mode: ` then keys types Zhuyin symbols directly).
+pub fn daqian_symbol(key: char) -> Option<char> {
+    const KEYS: &str = "1qaz2wsxedcrfv5tgbyhnujm8ik,9ol.0p;/-6347";
+    const SYMS: &str = "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦˊˇˋ˙";
+    let i = KEYS.chars().position(|k| k == key.to_ascii_lowercase())?;
+    SYMS.chars().nth(i)
+}
+
 /// The user-editable key binding file (same format the web trial page exports).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SchemeConfig {
@@ -205,14 +214,18 @@ impl Scheme {
         Ok(out)
     }
 
-    /// What to show for a dangling first key: its Zhuyin symbol when unambiguous
-    /// (v → ㄓ in 自然碼), otherwise the key itself.
-    pub fn first_key_label(&self, key: char) -> String {
+    /// Zhuyin symbols a first key can start, in Zhuyin order (自然碼: v → [ㄓ], a → [ㄚ ㄞ ㄢ ㄠ ㄤ]).
+    pub fn first_key_symbols(&self, key: char) -> Vec<char> {
         let mut syms: Vec<char> =
             self.encode.iter().filter(|(_, code)| code.0 == key).filter_map(|(zy, _)| zy.chars().next()).collect();
         syms.sort_unstable();
         syms.dedup();
-        match syms[..] {
+        syms
+    }
+
+    /// What to show for a dangling first key: its symbol when unambiguous, else the key.
+    pub fn first_key_label(&self, key: char) -> String {
+        match self.first_key_symbols(key)[..] {
             [one] => one.to_string(),
             _ => key.to_string(),
         }

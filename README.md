@@ -49,4 +49,5 @@ cargo run --release --bin zsp -- --eval data/generated/eval.tsv   # 有本機資
 接著到「系統設定 → 鍵盤 → 輸入方式 → 編輯 → ＋ → 繁體中文」加入「注音雙拼」。
 
 按鍵：字母打雙拼；空白送出整句；1–9 選字（選完會學起來）；Enter 送出原本的英文字母；Esc 取消；Delete 刪一鍵；標點自動轉全形；Shift＋字母直接打英文。
+單獨打注音符號：只打第一鍵再按空白（`b` 空白 → ㄅ），或用數字從候選選（`a` → ㄚ ㄞ ㄠ ㄢ ㄤ）；或先按 `` ` `` 進入符號模式，照大千鍵盤位置連續打（`` ` `` `1qa` 空白 → ㄅㄆㄇ）。
 使用者詞庫存在 `~/Library/Application Support/ZhuyinShuangpin/user.json`；放一份 `scheme.json` 在同一個資料夾可以換鍵位。

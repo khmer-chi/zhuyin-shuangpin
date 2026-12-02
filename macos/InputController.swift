@@ -66,6 +66,11 @@ class ZSPInputController: IMKInputController {
               let scalar = chars.unicodeScalars.first else { return composing }
         let c = Character(scalar)
 
+        // Letters (and, in symbol mode, the whole 大千 keyboard) go to the core first.
+        if !c.isUppercase, zsp_session_input(session, scalar.value) != 0 {
+            update(client)
+            return true
+        }
         if composing, let d = c.wholeNumberValue, (1...9).contains(d) {
             if d <= candidates.count { select(d - 1, client) }
             return true
@@ -78,10 +83,6 @@ class ZSPInputController: IMKInputController {
         if flags.contains(.shift) || c.isUppercase {
             if composing { commit(client) }
             return false
-        }
-        if zsp_session_input(session, scalar.value) != 0 {
-            update(client)
-            return true
         }
         if composing {
             NSSound.beep()
