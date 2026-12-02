@@ -184,6 +184,26 @@ impl Session {
         (f, &syls[f..end])
     }
 
+    /// Candidates for the focused span. The first is the automatic choice there (what
+    /// the sentence would say without the user's pick at this spot), so a wrong pick
+    /// is undone by picking the first candidate again.
+    fn focus_candidates(&self, engine: &Engine, syls: &[Syllable], limit: usize) -> Vec<Candidate> {
+        let (f, span) = self.focus_span(syls);
+        let mut list = engine.candidates(span, limit);
+        let others: Vec<Pin> = self.pins.iter().filter(|p| p.0 != f).cloned().collect();
+        let auto = engine.convert_with(syls, &others, &[f]).into_iter().scan(0, |pos, c| {
+            let start = *pos;
+            *pos += c.len;
+            Some((start, c))
+        });
+        if let Some((_, a)) = auto.into_iter().find(|(start, c)| *start == f && c.len <= span.len()) {
+            list.retain(|c| !(c.word == a.word && c.len == a.len));
+            list.insert(0, a);
+            list.truncate(limit);
+        }
+        list
+    }
+
     /// Candidates for the focused position.
     pub fn candidates(&self, engine: &Engine, limit: usize) -> Vec<String> {
         if self.symbols.is_some() {
@@ -196,7 +216,7 @@ impl Session {
             let Some(k) = pending else { return Vec::new() };
             return engine.scheme.first_key_symbols(k).into_iter().take(limit).map(String::from).collect();
         }
-        engine.candidates(span, limit).into_iter().map(|c| c.word).collect()
+        self.focus_candidates(engine, &syls, limit).into_iter().map(|c| c.word).collect()
     }
 
     /// Pick candidate `index` for the focused position. Returns the text to commit
@@ -213,8 +233,8 @@ impl Session {
             text.push(sym);
             return Some(text);
         }
-        let cand = engine.candidates(span, index + 1).into_iter().nth(index)?;
-        engine.learn(&cand.word, &syls[f..f + cand.len]);
+        let cand = self.focus_candidates(engine, &syls, index + 1).into_iter().nth(index)?;
+        // nothing is learned yet: only what is still chosen at commit time
         let end = f + cand.len;
         self.pins.retain(|p| p.0 + p.1 <= f || p.0 >= end);
         self.pins.push((f, cand.len, cand.word));
@@ -238,8 +258,8 @@ impl Session {
             return false;
         }
         let (syls, _) = self.parse(engine);
-        let (f, span) = self.focus_span(&syls);
-        let Some(cand) = engine.candidates(span, index + 1).into_iter().nth(index) else { return false };
+        let (f, _) = self.focus_span(&syls);
+        let Some(cand) = self.focus_candidates(engine, &syls, index + 1).into_iter().nth(index) else { return false };
         let removed = engine.forget(&cand.word, &syls[f..f + cand.len]);
         if removed {
             self.pins.retain(|p| !(p.0 == f && p.2 == cand.word));
@@ -275,8 +295,12 @@ impl Session {
     fn finish(&mut self, engine: &mut Engine, syls: &[Syllable]) -> String {
         let segs = engine.convert_with(syls, &self.pins, &[]);
         let text: String = segs.iter().map(|c| c.word.as_str()).collect();
-        // Words the user picked one after another become one phrase (課 + 金 → 課金),
-        // so it comes out whole next time. Only the picked run, not the whole sentence.
+        // Learn the words still chosen now (a wrong pick that was changed again is not
+        // learned). Words the user picked one after another also become one phrase
+        // (課 + 金 → 課金), so it comes out whole next time. Never the whole sentence.
+        for (start, len, word) in &self.pins {
+            engine.learn(word, &syls[*start..start + len]);
+        }
         let mut i = 0;
         while i < self.pins.len() {
             let mut j = i + 1;
@@ -381,6 +405,33 @@ mod tests {
         let sylls = e.scheme.parse("womztm").unwrap();
         let k: Vec<String> = sylls.iter().map(|x| x.zhuyin.clone()).collect();
         assert_eq!(e.user.count(&text, &k), 0, "whole sentence must not be learned");
+    }
+
+    #[test]
+    fn first_candidate_is_the_automatic_choice() {
+        let mut e = engine();
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "womztm"); // 我每天
+        s.move_focus(&e, -1);
+        s.move_focus(&e, -1);
+        s.move_focus(&e, 1);
+        let (start, len) = s.focus_range(&e).unwrap();
+        let auto: String = s.preedit(&e).chars().skip(start).take(len).collect();
+        assert_eq!(s.candidates(&e, 9)[0], auto, "the word shown comes first");
+        // a wrong pick, then the first candidate brings the automatic word back
+        let i = s.candidates(&e, 9).iter().position(|c| c == "美").unwrap();
+        s.select(&mut e, i);
+        s.move_focus(&e, -1);
+        while s.focus_range(&e).unwrap().0 != start {
+            s.move_focus(&e, 1);
+        }
+        assert_eq!(s.candidates(&e, 9)[0], auto);
+        s.select(&mut e, 0);
+        let text = s.commit(&mut e);
+        assert_eq!(text.chars().skip(start).take(len).collect::<String>(), auto);
+        // the wrong pick was not learned
+        let k: Vec<String> = e.scheme.parse("mz").unwrap().iter().map(|x| x.zhuyin.clone()).collect();
+        assert_eq!(e.user.count("美", &k), 0);
     }
 
     #[test]
