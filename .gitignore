@@ -8,3 +8,5 @@ art/**/*.log
 art/**/chk*.png
 /.wrangler
 /.claude
+/sync/.wrangler
+/sync/.dev.vars

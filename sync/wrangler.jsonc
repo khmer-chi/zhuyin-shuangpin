@@ -1,0 +1,19 @@
+{
+  // 注音雙拼同步伺服器：只存加密過的使用者詞庫，伺服器看不到內容。
+  // 本機：npx wrangler d1 migrations apply zsp-sync --local && npx wrangler dev
+  "$schema": "https://unpkg.com/wrangler@4.169.0/config-schema.json",
+  "name": "zhuyin-sync",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-27",
+  "d1_databases": [
+    // database_id 在第一次部署前用 `npx wrangler d1 create zsp-sync` 取得後填入
+    { "binding": "DB", "database_name": "zsp-sync", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+  ],
+  "vars": {
+    // 逗號分隔：Google OAuth 用戶端 ID（iOS、Android、桌面各一個）
+    "GOOGLE_CLIENT_IDS": "",
+    // 逗號分隔：Sign in with Apple 的 bundle id／Services ID
+    "APPLE_CLIENT_IDS": "im.taiwan.zhuyin"
+  },
+  "workers_dev": false
+}

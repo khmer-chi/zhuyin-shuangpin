@@ -164,6 +164,19 @@ impl UserDict {
         self.max_len
     }
 
+    /// True if merging `other` in would change nothing.
+    pub fn covers(&self, other: &UserDict) -> bool {
+        other.map.iter().all(|(syls, words)| {
+            words.iter().all(|(word, e)| {
+                let mine = self.map.get(syls).and_then(|w| w.get(word));
+                let le = |theirs: &Counts, f: fn(&Entry) -> &Counts| {
+                    theirs.iter().all(|(d, &c)| mine.and_then(|m| f(m).get(d)).copied().unwrap_or(0) >= c)
+                };
+                le(&e.counts, |m| &m.counts) && le(&e.forgot, |m| &m.forgot)
+            })
+        })
+    }
+
     /// Take in another device's copy. Order-free and repeatable.
     pub fn merge(&mut self, other: &UserDict) {
         for (syls, words) in &other.map {
@@ -210,8 +223,11 @@ mod tests {
         a.merge(&b);
         a.merge(&b); // syncing twice changes nothing
         b.merge(&a);
-        assert_eq!(a.count("鐘", &s("ㄓㄨㄥ")), 3);
-        assert_eq!(b.count("鐘", &s("ㄓㄨㄥ")), 3);
+        assert!(a.covers(&b) && b.covers(&a));
+        b.learn("鐘", &s("ㄓㄨㄥ"));
+        assert!(!a.covers(&b) && b.covers(&a));
+        a.merge(&b);
+        assert_eq!(a.count("鐘", &s("ㄓㄨㄥ")), 4);
     }
 
     #[test]

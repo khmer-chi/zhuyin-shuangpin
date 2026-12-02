@@ -61,3 +61,23 @@ python3 -I tools/eval_errors.py data/generated/dict.tsv eval.out              # 
 使用者詞庫存在 `~/Library/Application Support/ZhuyinShuangpin/user.json`。
 
 換鍵位：點選單列的 ㄓ 圖示 →「鍵位方案」，可選自然碼、小鶴、微軟雙拼、大千式（實驗；數字鍵還會跟選字衝突），立即生效，選擇記在同一資料夾的 `settings.json`。要用自己的鍵位，把方案檔存成 `scheme.json` 放進資料夾（選單「打開資料夾」），選單就會多出「自訂」。
+
+## 加密同步（開發中）
+
+學過的詞可以在多台裝置間同步，伺服器只看得到加密過的資料。
+
+- 第一台裝置產生一組**復原碼**（32 個字元），加密金鑰由它導出（HKDF-SHA256 → XChaCha20-Poly1305），只存在裝置上。其他裝置輸入同一組復原碼才能讀。弄丟復原碼，雲端資料就救不回來（本機詞庫不受影響）。
+- 每個詞分裝置計次、忘掉的詞會留下記錄，所以合併順序不影響結果，在一台忘掉的詞也不會被別台的舊資料同步回來（`zsp-core` 的 `UserDict::merge`）。
+- `crates/zsp-sync`：復原碼、加解密、同步流程（下載 → 合併 → 有新東西才上傳；別台剛寫過就重來）。
+- `sync/`：Cloudflare Worker + D1。登入用 Google／Apple 的 ID token 換工作階段，每個帳號存一份加密資料和版本號。也能刪除帳號（App Store 規定）。
+
+```
+cd sync
+printf 'DEV_LOGIN=1\n' > .dev.vars          # 本機測試用的假登入
+npx wrangler d1 migrations apply zsp-sync --local
+npx wrangler dev --port 8788
+node test/api.mjs                           # 伺服器 API 測試
+cd .. && ZSP_SYNC_URL=http://localhost:8788 cargo test -p zsp-sync -- --ignored   # 兩台裝置經伺服器同步
+```
+
+上線前要做：`npx wrangler d1 create zsp-sync` 填 `database_id`，在 `wrangler.jsonc` 填 Google OAuth 用戶端 ID 和 Apple 的 bundle id／Services ID，設定網域，再接上各平台的登入畫面和訂閱檢查。

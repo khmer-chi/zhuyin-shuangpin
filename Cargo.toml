@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/zsp-core", "crates/zsp-cli", "crates/zsp-ffi", "crates/zsp-android", "crates/zsp-windows"]
+members = ["crates/zsp-core", "crates/zsp-cli", "crates/zsp-ffi", "crates/zsp-android", "crates/zsp-windows", "crates/zsp-sync"]
 resolver = "2"
 
 [workspace.package]
