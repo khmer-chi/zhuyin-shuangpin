@@ -69,8 +69,19 @@ impl Session {
             }
             return true;
         }
-        if self.keys.pop().is_none() {
+        // Delete a whole character (its two keys plus a tone, if typed) once it is
+        // complete; a dangling first key is deleted on its own.
+        let (syls, pending) = self.parse(engine);
+        let drop = match (pending, syls.last()) {
+            (Some(_), _) => 1,
+            (None, Some(last)) => 2 + last.tone.is_some() as usize,
+            (None, None) => 1,
+        };
+        if self.keys.is_empty() {
             return false;
+        }
+        for _ in 0..drop {
+            self.keys.pop();
         }
         let n = self.parse(engine).0.len();
         while self.picked_len() > n {
@@ -261,11 +272,23 @@ mod tests {
         type_keys(&mut s, &e, "vswf");
         let i = s.candidates(&e, 9).iter().position(|w| w == "中").unwrap();
         s.select(&mut e, i);
-        assert!(s.backspace(&e)); // "vsw": 1 syllable, pick still valid
-        assert_eq!(s.preedit(&e), "中ㄨ");
+        assert!(s.backspace(&e)); // removes 文 (both keys): "vs", pick still valid
+        assert_eq!(s.preedit(&e), "中");
+        assert!(s.backspace(&e)); // removes 中: nothing left, pick dropped
+        assert!(!s.is_composing());
+    }
+
+    #[test]
+    fn backspace_deletes_whole_character() {
+        let e = engine();
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "vswf2b"); // 中 文ˊ + dangling ㄅ
+        assert!(s.backspace(&e)); // dangling key only
+        assert_eq!(s.raw_keys(), "vswf2");
+        assert!(s.backspace(&e)); // 文 with its tone
+        assert_eq!(s.raw_keys(), "vs");
         assert!(s.backspace(&e));
-        assert!(s.backspace(&e)); // "v": no complete syllable, pick dropped
-        assert_eq!(s.preedit(&e), "ㄓ");
+        assert_eq!(s.raw_keys(), "");
     }
 
     #[test]
