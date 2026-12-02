@@ -3,7 +3,7 @@
 //! library returns must be released with `zsp_string_free`.
 
 use std::ffi::{c_char, CStr, CString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use zsp_core::{Bigram, Dictionary, Engine, Scheme, SchemeConfig, Session, UserDict};
@@ -55,25 +55,62 @@ fn out(s: String) -> *mut c_char {
     CString::new(s).map(CString::into_raw).unwrap_or(std::ptr::null_mut())
 }
 
-fn load(dir: &PathBuf) -> Result<Global, String> {
+/// `res`: read-only data (dict.bin / lm.bin or their text forms); `dir`: the user's
+/// writable files (settings.json, scheme.json, user.json). The same folder on macOS; on
+/// iOS the keyboard extension's bundle and the App Group container.
+fn load(res: &Path, dir: &Path) -> Result<Global, String> {
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+    let read_res = |name: &str| std::fs::read_to_string(res.join(name)).ok();
     let scheme_id = initial_scheme_id(dir);
     let (scheme, _) = Scheme::compile(&scheme_config(dir, &scheme_id)?);
     // prefer the compact memory-mapped files; text files still work
-    let dict = if dir.join("dict.bin").exists() {
-        Dictionary::open(&dir.join("dict.bin"))?
+    let dict = if res.join("dict.bin").exists() {
+        Dictionary::open(&res.join("dict.bin"))?
     } else {
-        Dictionary::from_tsv(&read("dict.tsv").unwrap_or_else(|| zsp_core::SAMPLE_DICT_TSV.to_string()))?
+        Dictionary::from_tsv(&read_res("dict.tsv").unwrap_or_else(|| zsp_core::SAMPLE_DICT_TSV.to_string()))?
     };
     let user_path = dir.join("user.json");
     let user = read("user.json").map(|t| UserDict::from_json(&t)).transpose().map_err(|e| e.to_string())?;
     let mut engine = Engine::new(scheme, dict, user.unwrap_or_default());
-    if dir.join("lm.bin").exists() {
-        engine = engine.with_lm(Bigram::open(&dir.join("lm.bin"))?);
-    } else if let Some(t) = read("static_lm.arpa") {
+    if res.join("lm.bin").exists() {
+        engine = engine.with_lm(Bigram::open(&res.join("lm.bin"))?);
+    } else if let Some(t) = read_res("static_lm.arpa") {
         engine = engine.with_lm(Bigram::from_arpa(&t)?);
     }
-    Ok(Global { engine, user_path, dir: dir.clone(), scheme_id })
+    Ok(Global { engine, user_path, dir: dir.to_path_buf(), scheme_id })
+}
+
+fn init(res: &Path, dir: &Path) -> i32 {
+    if GLOBAL.get().is_some() {
+        return 1;
+    }
+    match load(res, dir) {
+        Ok(g) => {
+            let _ = GLOBAL.set(Mutex::new(g));
+            0
+        }
+        Err(e) => {
+            eprintln!("zsp_init: {e}");
+            -1
+        }
+    }
+}
+
+/// Like `zsp_init`, but read-only data (dict.bin, lm.bin) comes from `resource_dir` and the
+/// user's files (user.json, settings.json, scheme.json) from `user_dir`.
+/// Returns 0 on success, 1 if already initialised, -1 on error.
+///
+/// # Safety
+/// Both arguments must be valid NUL-terminated UTF-8 strings.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_init_with(resource_dir: *const c_char, user_dir: *const c_char) -> i32 {
+    if resource_dir.is_null() || user_dir.is_null() {
+        return -1;
+    }
+    let (Ok(res), Ok(dir)) = (CStr::from_ptr(resource_dir).to_str(), CStr::from_ptr(user_dir).to_str()) else {
+        return -1;
+    };
+    init(Path::new(res), Path::new(dir))
 }
 
 /// Load data from `data_dir` (dict.bin or dict.tsv, lm.bin or static_lm.arpa, settings.json,
@@ -84,20 +121,11 @@ fn load(dir: &PathBuf) -> Result<Global, String> {
 /// `data_dir` must be a valid NUL-terminated UTF-8 string.
 #[no_mangle]
 pub unsafe extern "C" fn zsp_init(data_dir: *const c_char) -> i32 {
-    if GLOBAL.get().is_some() {
-        return 1;
+    if data_dir.is_null() {
+        return -1;
     }
     let Ok(dir) = CStr::from_ptr(data_dir).to_str() else { return -1 };
-    match load(&PathBuf::from(dir)) {
-        Ok(g) => {
-            let _ = GLOBAL.set(Mutex::new(g));
-            0
-        }
-        Err(e) => {
-            eprintln!("zsp_init: {e}");
-            -1
-        }
-    }
+    init(Path::new(dir), Path::new(dir))
 }
 
 /// Switch the key scheme (preset id or "custom") and remember it in settings.json.

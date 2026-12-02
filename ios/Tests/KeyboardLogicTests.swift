@@ -1,0 +1,70 @@
+import XCTest
+@testable import ZhuyinApp
+
+final class FakeHost: KeyboardHost {
+    var text = ""
+    var marked = ""
+    func setMarked(_ t: String) { marked = t }
+    func commitMarked(_ t: String) { text += t; marked = "" }
+    func insert(_ t: String) { text += t }
+    func deleteBackward() { if !text.isEmpty { text.removeLast() } }
+}
+
+final class KeyboardLogicTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        XCTAssertTrue(ZspEngine.start(), "engine should load dict.bin / lm.bin from the keyboard extension")
+        ZspEngine.setScheme("ziranma")
+    }
+
+    private func type(_ keys: String, into logic: KeyboardLogic) {
+        for c in keys { logic.tap(c == " " ? .space : .char(c)) }
+    }
+
+    func testTypesChineseAndCommitsWithSpace() {
+        let host = FakeHost()
+        let logic = KeyboardLogic()
+        logic.host = host
+        type("vswf", into: logic)
+        XCTAssertEqual(host.marked, "中文")
+        XCTAssertFalse(logic.candidates.isEmpty)
+        logic.tap(.space)
+        XCTAssertEqual(host.text, "中文")
+        XCTAssertEqual(host.marked, "")
+    }
+
+    func testCandidateTapAndBackspace() {
+        let host = FakeHost()
+        let logic = KeyboardLogic()
+        logic.host = host
+        type("vs", into: logic)
+        let i = try! XCTUnwrap(logic.candidates.firstIndex(of: "中"))
+        logic.tap(.candidate(i))
+        XCTAssertEqual(host.text, "中")
+        logic.tap(.backspace)           // nothing composing: deletes from the document
+        XCTAssertEqual(host.text, "")
+        type("vsw", into: logic)        // 中 + dangling ㄨ
+        logic.tap(.backspace)
+        XCTAssertEqual(host.marked, "中")
+    }
+
+    func testEnglishModeAndPunctuation() {
+        let host = FakeHost()
+        let logic = KeyboardLogic()
+        logic.host = host
+        logic.tap(.char(","))
+        XCTAssertEqual(host.text, "，")
+        logic.tap(.toggleLanguage)
+        logic.tap(.shift)
+        type("hi", into: logic)
+        logic.tap(.char(","))
+        XCTAssertEqual(host.text, "，Hi,")
+    }
+
+    func testSchemeLabels() {
+        let l = SchemeLabels.labels(for: "ziranma")
+        XCTAssertEqual(l["v"]?.initials, ["ㄓ"])
+        XCTAssertTrue(l["s"]?.finals.contains("ㄨㄥ") ?? false)
+        XCTAssertNotNil(SchemeLabels.labels(for: "mspy")[";"])
+    }
+}

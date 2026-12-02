@@ -4,6 +4,8 @@
 typedef struct ZspSession ZspSession;
 
 int32_t zsp_init(const char *data_dir);
+// read-only dict.bin / lm.bin from resource_dir; user.json / settings.json in user_dir (iOS App Group)
+int32_t zsp_init_with(const char *resource_dir, const char *user_dir);
 ZspSession *zsp_session_new(void);
 void zsp_session_free(ZspSession *s);
 int32_t zsp_session_input(ZspSession *s, uint32_t key);
