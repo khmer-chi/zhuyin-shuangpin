@@ -11,10 +11,11 @@ struct Args {
     scheme: Option<PathBuf>,
     dict: Option<PathBuf>,
     user: PathBuf,
+    eval: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args { scheme: None, dict: None, user: PathBuf::from("user.json") };
+    let mut a = Args { scheme: None, dict: None, user: PathBuf::from("user.json"), eval: None };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
         let mut val = || it.next().ok_or(format!("{flag} 後面要接檔案路徑"));
@@ -22,6 +23,7 @@ fn parse_args() -> Result<Args, String> {
             "--scheme" => a.scheme = Some(val()?.into()),
             "--dict" => a.dict = Some(val()?.into()),
             "--user" => a.user = val()?.into(),
+            "--eval" => a.eval = Some(val()?.into()),
             "-h" | "--help" => {
                 println!("zsp [--scheme xiaohe|ziranma|mspy|daqian|鍵位.json] [--dict 詞庫.tsv] [--user 使用者詞庫.json]");
                 std::process::exit(0);
@@ -36,7 +38,7 @@ fn read(path: &PathBuf) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| format!("讀不到 {}：{e}", path.display()))
 }
 
-fn build() -> Result<(Engine, PathBuf), String> {
+fn build() -> Result<(Engine, PathBuf, Option<PathBuf>), String> {
     let args = parse_args()?;
     // --scheme takes a preset id (xiaohe / ziranma / mspy / daqian) or a JSON file
     let cfg = match &args.scheme {
@@ -61,7 +63,7 @@ fn build() -> Result<(Engine, PathBuf), String> {
         UserDict::default()
     };
     println!("鍵位：{}（{} 個音節）  詞庫：{} 筆  使用者詞庫：{}", scheme.name, scheme.syllable_count(), dict.len(), args.user.display());
-    Ok((Engine::new(scheme, dict, user), args.user))
+    Ok((Engine::new(scheme, dict, user), args.user, args.eval))
 }
 
 fn show_syllables(e: &Engine, syls: &[Syllable]) -> String {
@@ -82,13 +84,21 @@ fn prompt(stdin: &mut impl BufRead, text: &str) -> Option<String> {
 }
 
 fn main() {
-    let (mut engine, user_path) = match build() {
+    let (mut engine, user_path, eval) = match build() {
         Ok(x) => x,
         Err(e) => {
             eprintln!("{e}");
             std::process::exit(1);
         }
     };
+    if let Some(path) = eval {
+        let text = read(&path).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            std::process::exit(1)
+        });
+        run_eval(&engine, &text);
+        return;
+    }
     let example: String = ["ㄓㄨㄥ", "ㄨㄣ"].iter().filter_map(|z| engine.scheme.keys_for(z)).collect();
     println!("輸入按鍵後按 Enter（例：{example} ＝ 中文）。:q 離開。\n");
     let stdin = io::stdin();
@@ -149,4 +159,31 @@ fn main() {
             }
         }
     }
+}
+
+/// Eval file lines: <keys><TAB><expected sentence>. Reports character and sentence accuracy.
+fn run_eval(engine: &Engine, text: &str) {
+    let (mut chars, mut right, mut sents, mut sents_right) = (0usize, 0usize, 0usize, 0usize);
+    for line in text.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
+        let Some((keys, expected)) = line.split_once('\t') else { continue };
+        let got: String = match engine.scheme.parse(keys) {
+            Ok(syls) => engine.convert(&syls).into_iter().map(|c| c.word).collect(),
+            Err(e) => format!("（{e}）"),
+        };
+        let exp: Vec<char> = expected.chars().collect();
+        let ok = got.chars().zip(&exp).filter(|(a, b)| a == *b).count();
+        chars += exp.len();
+        right += ok;
+        sents += 1;
+        if got == expected {
+            sents_right += 1;
+            println!("  ✓ {expected}");
+        } else {
+            println!("  ✗ {expected}\n    → {got}");
+        }
+    }
+    println!(
+        "\n字正確率 {:.1}%（{right}/{chars}），整句全對 {sents_right}/{sents}",
+        100.0 * right as f64 / chars.max(1) as f64
+    );
 }

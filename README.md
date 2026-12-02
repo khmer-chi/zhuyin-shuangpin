@@ -14,3 +14,22 @@ cargo run --bin zsp            # 試打（自然碼）：輸入 vswf 按 Enter �
 cargo run --bin zsp -- --scheme daqian   # 換鍵位方案
 cargo run --bin zsp -- --dict 詞庫.tsv --scheme 鍵位.json --user user.json
 ```
+
+## 真實詞庫（開發用）
+
+原始資料不放進 git（`data/raw/`、`data/generated/` 已忽略）：
+
+```
+mkdir -p data/raw && cd data/raw
+curl -sSLO https://raw.githubusercontent.com/openvanilla/McBopomofo/master/Source/Data/BPMFBase.txt
+curl -sSLO https://raw.githubusercontent.com/openvanilla/McBopomofo/master/Source/Data/BPMFMappings.txt
+curl -sSLO https://raw.githubusercontent.com/openvanilla/McBopomofo/master/Source/Data/heterophony1.list
+curl -sSL -o naer_freq.xlsx 'https://coct.naer.edu.tw/file/files/%E9%80%9A%E7%94%A8%E8%A9%9E%E9%A0%BB%E8%A1%A8%20-%20%E5%AE%9A%E7%A8%BF1141208.xlsx'
+cd ../..
+python3 -I tools/build_dict.py data/raw data/generated/dict.tsv
+python3 -I tools/make_eval.py data/generated/dict.tsv schemes/ziranma.json data/eval_sentences.txt > data/generated/eval.tsv
+cargo run --release --bin zsp -- --dict data/generated/dict.tsv --eval data/generated/eval.tsv
+```
+
+- 讀音：小麥注音 McBopomofo（MIT）。小麥的詞頻（phrase.occ）來源未公開，不使用。
+- 詞頻：國家教育研究院〈通用詞頻表〉2025-12-08 定稿（CC BY）。正式商用前要向國教院書面確認授權版本與標示文字。

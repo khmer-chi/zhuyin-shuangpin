@@ -20,6 +20,9 @@ pub struct UserDict {
 
 impl UserDict {
     pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
+        if text.trim().is_empty() {
+            return Ok(UserDict::default());
+        }
         let entries: Vec<UserEntry> = serde_json::from_str(text)?;
         let mut u = UserDict::default();
         for e in entries {
