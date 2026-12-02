@@ -1,0 +1,8 @@
+build/
+.gradle/
+.kotlin/
+local.properties
+*.iml
+.idea/
+app/src/main/assets/*.bin
+app/src/main/jniLibs/

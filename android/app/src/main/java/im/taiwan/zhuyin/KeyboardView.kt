@@ -1,0 +1,246 @@
+package im.taiwan.zhuyin
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+
+/** What a key does. */
+enum class Kind { CHAR, TEXT, DEL, ENTER, SPACE, MODE, SYMBOLS, LETTERS, GLOBE }
+
+/** One key: [value] is the letter for CHAR and the text to type for TEXT. */
+data class KeyDef(val kind: Kind, val value: String = "", val label: String = value, val weight: Float = 1f)
+
+/** Colours for light and dark, from the app icon: ivory keys, ink text, vermilion initials. */
+class Palette(night: Boolean) {
+    val bg = if (night) 0xFF151412.toInt() else 0xFFE6E1D6.toInt()
+    val key = if (night) 0xFF2B2925.toInt() else 0xFFFFFDF8.toInt()
+    val keyFn = if (night) 0xFF201F1C.toInt() else 0xFFD3CCBE.toInt()
+    val keyDown = if (night) 0xFF45413A.toInt() else 0xFFF1E3C8.toInt()
+    val shadow = if (night) 0xFF0B0A09.toInt() else 0xFFB9B1A2.toInt()
+    val ink = if (night) 0xFFEFE9DC.toInt() else 0xFF1D1C1A.toInt()
+    val muted = if (night) 0xFF8F897D.toInt() else 0xFF8A8478.toInt()
+    val initial = if (night) 0xFFF07A62.toInt() else 0xFFC8402C.toInt()
+    val final = if (night) 0xFF86B6EA.toInt() else 0xFF2F6AAE.toInt()
+
+    companion object {
+        fun of(context: Context) = Palette(
+            (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        )
+    }
+}
+
+@SuppressLint("ViewConstructor")
+class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : View(context) {
+    /** key letter → (initials, finals), each a space-separated list of Zhuyin. */
+    private var labels: Map<String, Pair<String, String>> = emptyMap()
+    var english = false
+        set(v) { field = v; relayout() }
+    var symbols = false
+        set(v) { field = v; relayout() }
+
+    private var rows: List<List<KeyDef>> = emptyList()
+    private val rects = mutableListOf<Pair<RectF, KeyDef>>()
+    private var pressed: KeyDef? = null
+    private val repeat = Handler(Looper.getMainLooper())
+    private var p = Palette.of(context)
+
+    private val dp = resources.displayMetrics.density
+    private val sp = resources.displayMetrics.scaledDensity
+    private val rowHeight = 56 * dp
+    private val gap = 5 * dp
+
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+
+    fun setLabels(lines: String) {
+        labels = lines.lines().filter { it.isNotBlank() }.associate {
+            val c = it.split('\t')
+            c[0] to Pair(c.getOrElse(1) { "" }, c.getOrElse(2) { "" })
+        }
+        relayout()
+    }
+
+    private fun relayout() {
+        p = Palette.of(context)
+        rows = if (symbols) symbolRows() else letterRows()
+        requestLayout()
+        invalidate()
+    }
+
+    private fun letterRows(): List<List<KeyDef>> {
+        val used = labels.keys
+        fun chars(s: String) = s.map { KeyDef(Kind.CHAR, it.toString()) }
+        val out = mutableListOf<List<KeyDef>>()
+        if (!english && used.any { it.length == 1 && it[0].isDigit() }) {
+            out += chars("1234567890" + if ("-" in used) "-" else "")
+        }
+        out += chars("qwertyuiop")
+        out += chars("asdfghjkl" + if (!english && ";" in used) ";" else "")
+        val tail = if (english) "" else listOf(",", ".", "/").filter { it in used }.joinToString("")
+        out += listOf(KeyDef(Kind.MODE, label = if (english) "英" else "中", weight = 1.4f)) +
+            chars("zxcvbnm$tail") + KeyDef(Kind.DEL, label = "⌫", weight = 1.4f)
+        val comma = if (english) "," else "，"
+        val period = if (english) "." else "。"
+        out += listOf(
+            KeyDef(Kind.SYMBOLS, label = "?123", weight = 1.4f),
+            KeyDef(Kind.GLOBE, label = "🌐", weight = 1f),
+            KeyDef(Kind.TEXT, comma),
+            KeyDef(Kind.SPACE, label = if (english) "space" else "空白", weight = 4f),
+            KeyDef(Kind.TEXT, period),
+            KeyDef(Kind.ENTER, label = "⏎", weight = 1.6f),
+        )
+        return out
+    }
+
+    private fun symbolRows(): List<List<KeyDef>> {
+        fun texts(s: List<String>) = s.map { KeyDef(Kind.TEXT, it) }
+        return listOf(
+            texts("1234567890".map { it.toString() }),
+            texts(listOf("，", "。", "？", "！", "、", "：", "；", "「", "」", "…")),
+            listOf(KeyDef(Kind.LETTERS, label = "注", weight = 1.4f)) +
+                texts(listOf("（", "）", "—", "～", "＠", "＃", "％", "＊")) + KeyDef(Kind.DEL, label = "⌫", weight = 1.4f),
+            listOf(
+                KeyDef(Kind.LETTERS, label = "ㄅㄆㄇ", weight = 1.4f),
+                KeyDef(Kind.GLOBE, label = "🌐"),
+                KeyDef(Kind.SPACE, label = "空白", weight = 5f),
+                KeyDef(Kind.ENTER, label = "⏎", weight = 1.6f),
+            ),
+        )
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        setMeasuredDimension(w, (rows.size * rowHeight + gap * 2).toInt())
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawColor(p.bg)
+        rects.clear()
+        // every row is laid out on the same unit width (the widest row), centred
+        val units = rows.maxOf { r -> r.sumOf { it.weight.toDouble() } }.toFloat()
+        val unit = (width - gap) / units
+        rows.forEachIndexed { ri, row ->
+            val rowUnits = row.sumOf { it.weight.toDouble() }.toFloat()
+            var x = gap / 2 + (units - rowUnits) * unit / 2
+            val top = gap + ri * rowHeight
+            for (k in row) {
+                val r = RectF(x + gap / 2, top + gap / 2, x + k.weight * unit - gap / 2, top + rowHeight - gap / 2)
+                rects += r to k
+                drawKey(canvas, r, k)
+                x += k.weight * unit
+            }
+        }
+    }
+
+    private fun drawKey(c: Canvas, r: RectF, k: KeyDef) {
+        val radius = 7 * dp
+        fill.color = p.shadow
+        c.drawRoundRect(RectF(r.left, r.top + 1.5f * dp, r.right, r.bottom + 1.5f * dp), radius, radius, fill)
+        fill.color = when {
+            pressed === k -> p.keyDown
+            k.kind == Kind.CHAR || k.kind == Kind.TEXT || k.kind == Kind.SPACE -> p.key
+            else -> p.keyFn
+        }
+        c.drawRoundRect(r, radius, radius, fill)
+
+        val cx = r.centerX()
+        val lab = if (k.kind == Kind.CHAR && !english) labels[k.value] else null
+        if (lab == null) {
+            text.color = p.ink
+            text.typeface = Typeface.DEFAULT
+            text.textSize = when {
+                k.kind == Kind.CHAR -> 21 * sp
+                k.label.length > 2 -> 14 * sp
+                else -> 19 * sp
+            }
+            c.drawText(k.label, cx, r.centerY() + text.textSize * 0.35f, text)
+            return
+        }
+        // letter in the corner, initial(s) big in the middle, finals small below
+        text.typeface = Typeface.DEFAULT
+        text.textAlign = Paint.Align.LEFT
+        text.color = p.muted
+        text.textSize = 10 * sp
+        c.drawText(k.value.uppercase(), r.left + 4 * dp, r.top + 11 * sp, text)
+        text.textAlign = Paint.Align.CENTER
+        val (ini, fin) = lab
+        val maxW = r.width() - 4 * dp
+        if (ini.isNotEmpty()) {
+            text.color = p.initial
+            text.typeface = Typeface.DEFAULT_BOLD
+            text.textSize = 19 * sp
+            c.drawText(ini.replace(" ", ""), cx, r.top + r.height() * 0.56f, text)
+        }
+        if (fin.isNotEmpty()) {
+            text.color = p.final
+            text.typeface = Typeface.DEFAULT
+            val finals = fin.replace(" ", "/")
+            text.textSize = (if (ini.isEmpty()) 15 else 11) * sp
+            while (text.measureText(finals) > maxW && text.textSize > 7 * sp) text.textSize -= 0.5f * sp
+            val y = if (ini.isEmpty()) r.centerY() + text.textSize * 0.35f else r.bottom - 5 * dp
+            c.drawText(finals, cx, y, text)
+        }
+    }
+
+    private fun keyAt(x: Float, y: Float): KeyDef? {
+        // nearest key, so gaps between keys still count
+        var best: KeyDef? = null
+        var bestD = Float.MAX_VALUE
+        for ((r, k) in rects) {
+            if (r.contains(x, y)) return k
+            val dx = maxOf(r.left - x, 0f, x - r.right)
+            val dy = maxOf(r.top - y, 0f, y - r.bottom)
+            val d = dx * dx + dy * dy
+            if (d < bestD) { bestD = d; best = k }
+        }
+        return if (bestD < (gap * 2) * (gap * 2)) best else null
+    }
+
+    private val repeatDelete = object : Runnable {
+        override fun run() {
+            listener(KeyDef(Kind.DEL))
+            repeat.postDelayed(this, 60)
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                pressed = keyAt(e.x, e.y)
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                if (pressed?.kind == Kind.DEL) {
+                    listener(pressed!!)
+                    repeat.postDelayed(repeatDelete, 400)
+                }
+                invalidate()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val k = keyAt(e.x, e.y)
+                if (k !== pressed && pressed?.kind != Kind.DEL) { pressed = k; invalidate() }
+            }
+            MotionEvent.ACTION_UP -> {
+                repeat.removeCallbacks(repeatDelete)
+                val k = pressed
+                pressed = null
+                invalidate()
+                if (k != null && k.kind != Kind.DEL) listener(k)
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                repeat.removeCallbacks(repeatDelete)
+                pressed = null
+                invalidate()
+            }
+        }
+        return true
+    }
+}
