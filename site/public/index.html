@@ -37,7 +37,15 @@ section { padding-block: 56px; }
 section > .wrap > header { display: grid; gap: 8px; margin-bottom: 28px; max-width: 40em; }
 section > .wrap > header p { color: var(--muted); }
 
-.points { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 28px 32px; }
+.points { display: grid; grid-template-columns: 1fr; gap: 28px 32px; }
+@media (min-width: 640px) { .points { grid-template-columns: 1fr 1fr; } }
+/* five points: three on top, two centred underneath */
+@media (min-width: 960px) {
+  .points { grid-template-columns: repeat(6, 1fr); }
+  .points > div { grid-column: span 2; }
+  .points > div:nth-child(4) { grid-column: 2 / 4; }
+  .points > div:nth-child(5) { grid-column: 4 / 6; }
+}
 .points h3 { margin-bottom: 6px; }
 .points p { color: var(--muted); font-size: 15px; }
 .points .n { font-family: var(--mono); font-size: 13px; color: var(--accent); }
@@ -121,6 +129,7 @@ section > .wrap > header p { color: var(--muted); }
         <div><span class="n">2 鍵</span><h3>每個字固定兩鍵</h3><p>「中」是 ㄓ＋ㄨㄥ，「天」是 ㄊ＋ㄧㄢ。聲調可以不打，系統會從前後文選字。</p></div>
         <div><span class="n">ㄅㄆㄇ</span><h3>畫面照樣是注音</h3><p>按鍵換了位置，看到的還是注音，不用學拼音。</p></div>
         <div><span class="n">5 種</span><h3>五種鍵位可選</h3><p>自然碼、小鶴、微軟雙拼與大千式雙拼，還有一般的注音（大千）模式，隨時切換，學過的字詞每種鍵位都通用。</p></div>
+        <div><span class="n">練習</span><h3>App 內建練習</h3><p>手機 App 照你選的鍵位出題，按錯會標出該按的鍵，「弱點」模式專練常錯的鍵。網頁上也有 <a href="/practice">練習頁</a>。</p></div>
         <div><span class="n">本機</span><h3>資料留在你的裝置</h3><p>選字、學詞都在本機運算，不會上傳你打的內容。</p></div>
       </div>
     </div>
