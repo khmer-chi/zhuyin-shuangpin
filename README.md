@@ -41,6 +41,7 @@ python3 -I tools/eval_errors.py data/generated/dict.tsv eval.out              # 
 - 讀音：小麥注音 McBopomofo（MIT）。小麥的詞頻（phrase.occ）來源未公開，不使用。
 - 詞頻：國家教育研究院〈通用詞頻表〉2025-12-08 定稿（CC BY）。
 - 前後文（bigram）：新酷音 libchewing-data `chewing_v4/static_lm.arpa`，以 CC-100 訓練（CC BY 4.0）。內插權重 `--lambda`，預設 0.5。`data/lm_adjust.tsv` 放有通則根據的調整（例如預設用「你」不用「妳」）。
+- 效能：`cargo run --release -p zsp-cli --example bench -- data/generated` 依評估句逐鍵重播（輸入 → 畫面文字 → 候選 → 焦點）。2026-12 在 M 系列 Mac：平均每鍵 0.26 ms、p99 1.7 ms、16–19 字長句 1.7 ms；實際占用記憶體約 4 MB（詞庫與語言模型用 mmap，lm.bin 11 MB、dict.bin 7.7 MB）。
 - 目前評估（275 句）：不打聲調字正確率 96.6%、整句全對 215/275；每字都打聲調 98.9%、254/275。評估句是自己寫的，分數偏樂觀。正式商用前要向國教院書面確認授權版本與標示文字。
 
 ## macOS 輸入法

@@ -32,11 +32,13 @@ pub struct Candidate {
     pub penalty: f64,
     /// how many times the user picked this word for these syllables
     pub learned: u32,
+    /// the word's id in the bigram model, looked up once
+    pub lm: Option<u32>,
 }
 
 impl Candidate {
     fn raw(word: &str, len: usize, score: f64) -> Self {
-        Candidate { word: word.to_string(), len, score, penalty: 0.0, learned: 0 }
+        Candidate { word: word.to_string(), len, score, penalty: 0.0, learned: 0, lm: None }
     }
 }
 
@@ -46,7 +48,22 @@ pub struct Engine {
     pub user: UserDict,
     pub lm: Option<Bigram>,
     pub lambda: f64,
+    /// recent conversions: one keystroke asks for the same sentence several times
+    /// (text, candidates, focus)
+    memo: std::sync::Mutex<Vec<(MemoKey, Vec<Candidate>)>>,
 }
+
+#[derive(PartialEq)]
+struct MemoKey {
+    syls: Vec<Syllable>,
+    pins: Vec<(usize, usize, String)>,
+    breaks: Vec<usize>,
+    user: u64,
+    lambda: u64,
+    lm: bool,
+}
+
+const MEMO: usize = 4;
 
 struct State {
     score: f64,
@@ -61,7 +78,7 @@ fn keys(syls: &[Syllable]) -> Vec<String> {
 
 impl Engine {
     pub fn new(scheme: Scheme, dict: Dictionary, user: UserDict) -> Self {
-        Engine { scheme, dict, user, lm: None, lambda: DEFAULT_LAMBDA }
+        Engine { scheme, dict, user, lm: None, lambda: DEFAULT_LAMBDA, memo: Default::default() }
     }
 
     pub fn with_lm(mut self, lm: Bigram) -> Self {
@@ -69,11 +86,12 @@ impl Engine {
         self
     }
 
-    /// Log score of `c` following `prev`.
-    fn transition(&self, prev: Option<&str>, c: &Candidate) -> f64 {
+    /// Log score of `c` following `prev` (None at the start of the sentence; Some(None)
+    /// after a word the bigram model doesn't know; else the model's records for prev).
+    fn transition(&self, prev: Option<Option<&std::ops::Range<usize>>>, c: &Candidate) -> f64 {
         match (&self.lm, prev) {
             (Some(lm), Some(p)) => {
-                let bi = lm.prob(p, &c.word).unwrap_or(0.0);
+                let bi = p.zip(c.lm).and_then(|(r, w)| lm.prob_in(r, w)).unwrap_or(0.0);
                 // the typed tone must also outweigh context, so the penalty applies to both parts
                 (self.lambda * bi + (1.0 - self.lambda) * (c.score + c.penalty).exp()).ln() - c.penalty
             }
@@ -126,7 +144,7 @@ impl Engine {
                         c.penalty = penalty;
                     }
                     Some(_) => {}
-                    None => group.push(Candidate { word: word.to_string(), len, score, penalty, learned }),
+                    None => group.push(Candidate { word: word.to_string(), len, score, penalty, learned, lm: None }),
                 }
             };
             for e in self.dict.lookup(&k) {
@@ -143,6 +161,11 @@ impl Engine {
             let rival = if top.is_finite() { top } else { self.dict_path_score(part) };
             for c in group.iter_mut().filter(|c| c.learned > 0) {
                 c.score = c.score.max(rival) + LEARN_MARGIN + (c.learned as f64).ln();
+            }
+            if let Some(lm) = &self.lm {
+                for c in group.iter_mut() {
+                    c.lm = lm.id(&c.word);
+                }
             }
             out.extend(group);
         }
@@ -171,6 +194,32 @@ impl Engine {
     /// Like `convert`, but each pin (start, len, word) forces `word` over those
     /// syllables, and no word crosses a position listed in `breaks`.
     pub fn convert_with(&self, syls: &[Syllable], pins: &[(usize, usize, String)], breaks: &[usize]) -> Vec<Candidate> {
+        let key = MemoKey {
+            syls: syls.to_vec(),
+            pins: pins.to_vec(),
+            breaks: breaks.to_vec(),
+            user: self.user.generation(),
+            lambda: self.lambda.to_bits(),
+            lm: self.lm.is_some(),
+        };
+        let mut memo = self.memo.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = memo.iter().position(|(k, _)| *k == key) {
+            let hit = memo.remove(i);
+            let out = hit.1.clone();
+            memo.push(hit);
+            return out;
+        }
+        drop(memo);
+        let out = self.search(syls, pins, breaks);
+        let mut memo = self.memo.lock().unwrap_or_else(|e| e.into_inner());
+        if memo.len() >= MEMO {
+            memo.remove(0);
+        }
+        memo.push((key, out.clone()));
+        out
+    }
+
+    fn search(&self, syls: &[Syllable], pins: &[(usize, usize, String)], breaks: &[usize]) -> Vec<Candidate> {
         let n = syls.len();
         let mut states: Vec<Vec<State>> = (0..=n).map(|_| Vec::new()).collect();
         states[0].push(State { score: 0.0, back: None, cand: Candidate::raw("", 0, 0.0) });
@@ -194,9 +243,28 @@ impl Engine {
                 }
                 cands
             };
+            // where each candidate's state lives at its end position (one per word there)
+            let slots: Vec<usize> = cands
+                .iter()
+                .map(|c| {
+                    let j = i + c.len;
+                    match states[j].iter().position(|s| s.cand.lm == c.lm && s.cand.word == c.word) {
+                        Some(k) => k,
+                        None => {
+                            states[j].push(State { score: f64::NEG_INFINITY, back: None, cand: c.clone() });
+                            states[j].len() - 1
+                        }
+                    }
+                })
+                .collect();
             for si in 0..states[i].len() {
-                let (base, prev) = (states[i][si].score, (i > 0).then(|| states[i][si].cand.word.clone()));
-                let mut t: Vec<f64> = cands.iter().map(|c| self.transition(prev.as_deref(), c)).collect();
+                let base = states[i][si].score;
+                let follows = match (&self.lm, states[i][si].cand.lm) {
+                    (Some(lm), Some(p)) if i > 0 => Some(lm.follows(p)),
+                    _ => None,
+                };
+                let prev = (i > 0).then_some(follows.as_ref());
+                let mut t: Vec<f64> = cands.iter().map(|c| self.transition(prev, c)).collect();
                 // In context too, a learned word sits just above the best word it competes
                 // with (same syllables), so the bigram can't undo what the user chose.
                 for a in 0..cands.len() {
@@ -209,16 +277,12 @@ impl Engine {
                         .fold(f64::NEG_INFINITY, f64::max);
                     t[a] = t[a].max(rival + LEARN_MARGIN + (cands[a].learned as f64).ln());
                 }
-                for (c, t) in cands.iter().zip(&t) {
+                for ((c, t), &k) in cands.iter().zip(&t).zip(&slots) {
                     let score = base + t;
-                    let j = i + c.len;
-                    match states[j].iter_mut().find(|s| s.cand.word == c.word) {
-                        Some(s) if s.score >= score => {}
-                        Some(s) => {
-                            s.score = score;
-                            s.back = Some((i, si));
-                        }
-                        None => states[j].push(State { score, back: Some((i, si)), cand: c.clone() }),
+                    let s = &mut states[i + c.len][k];
+                    if score > s.score {
+                        s.score = score;
+                        s.back = Some((i, si));
                     }
                 }
             }

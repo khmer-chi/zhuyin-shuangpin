@@ -10,6 +10,7 @@
 use std::collections::hash_map::RandomState;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -63,11 +64,20 @@ pub struct UserDict {
     device: String,
     map: HashMap<Vec<String>, HashMap<String, Entry>>,
     max_len: usize,
+    /// changes on every edit (unique across all dictionaries), so cached conversions
+    /// can tell they are stale
+    generation: u64,
+}
+
+static GENERATION: AtomicU64 = AtomicU64::new(1);
+
+fn next_generation() -> u64 {
+    GENERATION.fetch_add(1, Ordering::Relaxed)
 }
 
 impl Default for UserDict {
     fn default() -> Self {
-        UserDict { device: new_device_id(), map: HashMap::new(), max_len: 0 }
+        UserDict { device: new_device_id(), map: HashMap::new(), max_len: 0, generation: next_generation() }
     }
 }
 
@@ -124,6 +134,7 @@ impl UserDict {
     }
 
     fn insert(&mut self, syls: Vec<String>, word: String, entry: Entry) {
+        self.generation = next_generation();
         self.max_len = self.max_len.max(syls.len());
         self.map.entry(syls).or_default().entry(word).or_default().merge(&entry);
     }
@@ -133,7 +144,13 @@ impl UserDict {
         &self.device
     }
 
+    /// Changes whenever the dictionary does.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn learn(&mut self, word: &str, syls: &[String]) {
+        self.generation = next_generation();
         self.max_len = self.max_len.max(syls.len());
         let e = self.map.entry(syls.to_vec()).or_default().entry(word.to_string()).or_default();
         *e.counts.entry(self.device.clone()).or_default() += 1;
@@ -145,6 +162,7 @@ impl UserDict {
         let Some(e) = self.map.get_mut(syls).and_then(|w| w.get_mut(word)) else { return false };
         let was = e.count() > 0;
         e.forgot = e.counts.clone();
+        self.generation = next_generation();
         was
     }
 

@@ -7,22 +7,31 @@
 //! memory-mapped:
 //!
 //! ```text
-//! header   "ZSPL" version u32, n_words u32, n_bigrams u32
+//! header   "ZSPL" version u32 (2), n_words u32, n_bigrams u32
 //! words    string table (sorted; a word's id is its index)
-//! bigrams  n_bigrams × (prev id u32, word id u32, log10 p × 1000 as i16), sorted by (prev, word)
+//! offsets  (n_words + 1) × u32: the bigrams after word i are records offsets[i]..offsets[i+1]
+//! records  n_bigrams × (word id u32, log10 p × 1000 as i16), sorted by (prev, word)
 //! ```
+//!
+//! Version 1 files (records of prev u32, word u32, i16; no offsets) are still read.
 
 use crate::blob::{u32_at, Blob, StrTable};
 
 const MAGIC: &[u8; 4] = b"ZSPL";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const HEADER: usize = 16;
-const REC: usize = 10;
 
 pub struct Bigram {
     blob: Blob,
     words: StrTable,
-    bigrams: usize,
+    n_words: usize,
+    /// v2: start of the offsets table; None for v1
+    offsets: Option<usize>,
+    records: usize,
+    /// record size and where the word id / log prob sit in a record
+    rec: usize,
+    word_at: usize,
+    lp_at: usize,
     n: usize,
 }
 
@@ -77,8 +86,14 @@ impl Bigram {
         out.extend((unigrams.len() as u32).to_le_bytes());
         out.extend((recs.len() as u32).to_le_bytes());
         StrTable::write(&mut out, &unigrams);
-        for (a, b, p) in recs {
-            out.extend(a.to_le_bytes());
+        let mut at = 0usize;
+        for w in 0..=unigrams.len() as u32 {
+            while at < recs.len() && recs[at].0 < w {
+                at += 1;
+            }
+            out.extend((at as u32).to_le_bytes());
+        }
+        for (_, b, p) in recs {
             out.extend(b.to_le_bytes());
             out.extend(p.to_le_bytes());
         }
@@ -96,15 +111,22 @@ impl Bigram {
 
     fn from_blob(blob: Blob) -> Result<Self, String> {
         let b = &blob[..];
-        if b.len() < HEADER || &b[..4] != MAGIC || u32_at(b, 4) != VERSION {
+        let version = if b.len() >= HEADER && &b[..4] == MAGIC { u32_at(b, 4) } else { 0 };
+        if version != 1 && version != 2 {
             return Err("不是這個版本的語言模型檔".into());
         }
         let (n_words, n) = (u32_at(b, 8) as usize, u32_at(b, 12) as usize);
-        let (words, bigrams) = StrTable::read(b, HEADER, n_words)?;
-        if bigrams + n * REC > b.len() {
+        let (words, end) = StrTable::read(b, HEADER, n_words)?;
+        let lm = if version == 2 {
+            let records = end + (n_words + 1) * 4;
+            Bigram { words, n_words, offsets: Some(end), records, rec: 6, word_at: 0, lp_at: 4, n, blob }
+        } else {
+            Bigram { words, n_words, offsets: None, records: end, rec: 10, word_at: 4, lp_at: 8, n, blob }
+        };
+        if lm.records + n * lm.rec > lm.blob.len() {
             return Err("語言模型檔太短".into());
         }
-        Ok(Bigram { words, bigrams, n, blob })
+        Ok(lm)
     }
 
     /// The compact bytes (what `lm.bin` holds).
@@ -112,24 +134,60 @@ impl Bigram {
         &self.blob
     }
 
+    /// The word's id in the model (look it up once, then use `prob_id`).
+    pub fn id(&self, word: &str) -> Option<u32> {
+        self.words.find(&self.blob[..], word)
+    }
+
     /// P(word | prev), or None when the pair is not in the model.
     pub fn prob(&self, prev: &str, word: &str) -> Option<f64> {
+        self.prob_id(self.id(prev)?, self.id(word)?)
+    }
+
+    /// Records for `prev` (all its bigrams), to look up many words after one prev.
+    pub fn follows(&self, prev: u32) -> std::ops::Range<usize> {
         let b = &self.blob[..];
-        let key = (self.words.find(b, prev)?, self.words.find(b, word)?);
-        let (mut lo, mut hi) = (0, self.n);
+        if prev as usize >= self.n_words {
+            return 0..0;
+        }
+        if let Some(off) = self.offsets {
+            let at = off + prev as usize * 4;
+            return u32_at(b, at) as usize..u32_at(b, at + 4) as usize;
+        }
+        // v1: records carry prev; binary search for its run
+        let first = |key: u32| {
+            let (mut lo, mut hi) = (0, self.n);
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                if u32_at(b, self.records + mid * self.rec) < key { lo = mid + 1 } else { hi = mid }
+            }
+            lo
+        };
+        first(prev)..first(prev + 1)
+    }
+
+    /// P(word | prev) within `follows(prev)`.
+    pub fn prob_in(&self, range: &std::ops::Range<usize>, word: u32) -> Option<f64> {
+        let b = &self.blob[..];
+        let (mut lo, mut hi) = (range.start, range.end);
         while lo < hi {
             let mid = (lo + hi) / 2;
-            let at = self.bigrams + mid * REC;
-            match (u32_at(b, at), u32_at(b, at + 4)).cmp(&key) {
+            let at = self.records + mid * self.rec;
+            match u32_at(b, at + self.word_at).cmp(&word) {
                 std::cmp::Ordering::Less => lo = mid + 1,
                 std::cmp::Ordering::Greater => hi = mid,
                 std::cmp::Ordering::Equal => {
-                    let lp = i16::from_le_bytes([b[at + 8], b[at + 9]]);
+                    let lp = i16::from_le_bytes([b[at + self.lp_at], b[at + self.lp_at + 1]]);
                     return Some(10f64.powf(lp as f64 / 1000.0));
                 }
             }
         }
         None
+    }
+
+    /// P(word | prev) by ids.
+    pub fn prob_id(&self, prev: u32, word: u32) -> Option<f64> {
+        self.prob_in(&self.follows(prev), word)
     }
 
     pub fn len(&self) -> usize {
@@ -144,6 +202,30 @@ impl Bigram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Old v1 bytes for the same model, built by hand.
+    fn v1(words: &[&str], recs: &[(u32, u32, i16)]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend(MAGIC);
+        out.extend(1u32.to_le_bytes());
+        out.extend((words.len() as u32).to_le_bytes());
+        out.extend((recs.len() as u32).to_le_bytes());
+        StrTable::write(&mut out, words);
+        for (a, b, p) in recs {
+            out.extend(a.to_le_bytes());
+            out.extend(b.to_le_bytes());
+            out.extend(p.to_le_bytes());
+        }
+        out
+    }
+
+    #[test]
+    fn reads_version_1() {
+        // words sorted: 再 需要 (by bytes)
+        let lm = Bigram::from_bytes(v1(&["再", "需要"], &[(1, 0, -500)])).unwrap();
+        assert!((lm.prob("需要", "再").unwrap() - 10f64.powf(-0.5)).abs() < 1e-9);
+        assert!(lm.prob("再", "需要").is_none());
+    }
 
     #[test]
     fn parses_arpa() {
