@@ -194,6 +194,7 @@ impl ITfTextInputProcessorEx_Impl for TextService_Impl {
     fn ActivateEx(&self, ptim: Option<&ITfThreadMgr>, tid: u32, _flags: u32) -> Result<()> {
         let tm = ptim.ok_or(E_INVALIDARG)?.clone();
         store().refresh();
+        super::syncwin::auto_sync();
         {
             let mut st = self.state()?;
             st.thread_mgr = Some(tm.clone());

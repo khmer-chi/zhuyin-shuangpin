@@ -43,6 +43,10 @@ int32_t zsp_merge_user_file(const char *path); // merge another user.json in and
 #define ZSP_SYNC_BAD_CODE    (-4)  // the recovery code is mistyped
 #define ZSP_SYNC_NETWORK     (-5)
 #define ZSP_SYNC_SERVER      (-6)
+#define ZSP_SYNC_PAYMENT_REQUIRED (-7) // the server wants a subscription (HTTP 402)
+#define ZSP_SYNC_CANCELLED   (-8)  // sign-in cancelled
+#define ZSP_SYNC_NO_CLIENT_SECRET (-9) // this build has no Google desktop client secret
+#define ZSP_SYNC_TIMED_OUT   (-10) // sign-in: the browser never came back
 // provider "google" or "apple"; returns the session token, or NULL with *status < 0 (status may be NULL)
 char *zsp_sync_login(const char *base_url, const char *provider, const char *id_token, int32_t *status);
 char *zsp_sync_new_code(void);                       // new recovery code "XXXX-XXXX-…" (8 groups of 4)
@@ -51,4 +55,9 @@ char *zsp_sync_normalize_code(const char *text);     // canonical form of a type
 int32_t zsp_sync_run(const char *base_url, const char *token, const char *code);
 int32_t zsp_sync_logout(const char *base_url, const char *token);          // 0 or < 0 status
 int32_t zsp_sync_delete_account(const char *base_url, const char *token);  // 0 or < 0 status
+int32_t zsp_sync_has_data(const char *base_url, const char *token);        // 1 the account has a cloud copy, 0 not, < 0 status
+// macOS only: Google sign-in in the default browser (loopback + PKCE); blocks up to 5 min.
+// Returns Google's ID token for zsp_sync_login, or NULL with *status < 0.
+char *zsp_sync_google_sign_in(int32_t *status);
+void zsp_sync_cancel_sign_in(void);
 void zsp_string_free(char *p);

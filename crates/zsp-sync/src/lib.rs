@@ -18,6 +18,9 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use zsp_core::UserDict;
 
+#[cfg(feature = "desktop-oauth")]
+pub mod oauth;
+
 const CODE_BYTES: usize = 20;
 /// Crockford base32: no I, L, O, U.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -161,13 +164,25 @@ pub struct Client {
     agent: ureq::Agent,
 }
 
+/// HTTP agent: status codes are returned, not errors; 20 s timeout; on Windows, TLS from
+/// the system (SChannel + its certificate store).
+pub(crate) fn agent() -> ureq::Agent {
+    let config = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(std::time::Duration::from_secs(20)));
+    #[cfg(windows)]
+    let config = config.tls_config(
+        ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::NativeTls)
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build(),
+    );
+    config.build().into()
+}
+
 impl Client {
     pub fn new(base: &str, token: &str) -> Self {
-        let agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_global(Some(std::time::Duration::from_secs(20)))
-            .build()
-            .into();
+        let agent = agent();
         Client { base: base.trim_end_matches('/').to_string(), token: token.to_string(), agent }
     }
 

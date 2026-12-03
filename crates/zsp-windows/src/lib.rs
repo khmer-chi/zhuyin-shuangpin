@@ -6,6 +6,7 @@
 
 pub mod keys;
 pub mod store;
+pub mod sync;
 
 #[cfg(windows)]
 mod win;

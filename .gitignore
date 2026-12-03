@@ -10,3 +10,6 @@ art/**/chk*.png
 /.claude
 /sync/.wrangler
 /sync/.dev.vars
+
+# local build secrets (Google desktop OAuth client secret, see crates/zsp-sync/build.rs)
+/secrets

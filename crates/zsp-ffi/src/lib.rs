@@ -485,8 +485,65 @@ fn sync_status(e: &zsp_sync::Error) -> i32 {
         WrongKey => -3,
         BadCode => -4,
         Network(_) => -5,
+        Server(402, _) => SYNC_PAYMENT_REQUIRED,
         Server(..) => -6,
     }
+}
+
+/// 402 from the server: the account needs a subscription.
+const SYNC_PAYMENT_REQUIRED: i32 = -7;
+const SYNC_CANCELLED: i32 = -8;
+const SYNC_NO_CLIENT_SECRET: i32 = -9;
+const SYNC_TIMED_OUT: i32 = -10;
+
+/// Sign in with Google in the default browser (loopback redirect + PKCE, see
+/// `zsp_sync::oauth`) and return Google's ID token for `zsp_sync_login` (free with
+/// `zsp_string_free`), or NULL with `*status` < 0: -8 cancelled, -9 this build has no
+/// desktop client secret, -10 timed out, -5 network, -6 Google refused. Blocks until the
+/// browser comes back (up to 5 minutes); `zsp_sync_cancel_sign_in` stops it.
+///
+/// # Safety
+/// `status` NULL or a valid pointer.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub unsafe extern "C" fn zsp_sync_google_sign_in(status: *mut i32) -> *mut c_char {
+    use zsp_sync::oauth::{self, SignInError::*};
+    let (code, token) = match oauth::sign_in(&oauth::Config::google(), oauth::open_browser) {
+        Ok(t) => (0, out(t)),
+        Err(e) => {
+            eprintln!("zsp: Google sign-in: {e}");
+            let s = match e {
+                Cancelled => SYNC_CANCELLED,
+                MissingSecret => SYNC_NO_CLIENT_SECRET,
+                TimedOut => SYNC_TIMED_OUT,
+                Network(_) => -5,
+                Refused(_) => -6,
+            };
+            (s, std::ptr::null_mut())
+        }
+    };
+    if !status.is_null() {
+        *status = code;
+    }
+    token
+}
+
+/// Stop a `zsp_sync_google_sign_in` waiting for the browser.
+#[cfg(target_os = "macos")]
+#[no_mangle]
+pub extern "C" fn zsp_sync_cancel_sign_in() {
+    zsp_sync::oauth::cancel();
+}
+
+/// 1 if the account already has synced data (another device set up the recovery code),
+/// 0 if not, or a negative status.
+///
+/// # Safety
+/// The strings must be valid NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_sync_has_data(base_url: *const c_char, token: *const c_char) -> i32 {
+    let (Some(b), Some(t)) = (arg(base_url), arg(token)) else { return SYNC_BAD_ARGS };
+    zsp_sync::Client::new(b, t).has_data().map_or_else(|e| sync_status(&e), i32::from)
 }
 
 /// Non-null C string as &str.
@@ -649,6 +706,11 @@ mod tests {
         assert_eq!(sync_status(&BadCode), -4);
         assert_eq!(sync_status(&Network("x".into())), -5);
         assert_eq!(sync_status(&Server(500, "x".into())), -6);
+        assert_eq!(sync_status(&Server(402, "x".into())), -7);
+        unsafe {
+            assert_eq!(zsp_sync_has_data(cs("http://127.0.0.1:9").as_ptr(), cs("t").as_ptr()), -5);
+            assert_eq!(zsp_sync_has_data(std::ptr::null(), cs("t").as_ptr()), -1);
+        }
         unsafe {
             let (b, t) = (cs("http://127.0.0.1:9"), cs("token"));
             // a mistyped code fails before any network call

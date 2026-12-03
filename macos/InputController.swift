@@ -267,6 +267,9 @@ class ZSPInputController: IMKInputController {
         tones.state = zsp_tone_digits() != 0 ? .on : .off
         menu.addItem(tones)
         menu.addItem(.separator())
+        let sync = NSMenuItem(title: "同步…", action: #selector(openSync(_:)), keyEquivalent: "")
+        sync.target = self
+        menu.addItem(sync)
         let open = NSMenuItem(title: "打開資料夾", action: #selector(openDataFolder(_:)), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
@@ -288,6 +291,16 @@ class ZSPInputController: IMKInputController {
 
     @objc func toggleToneDigits(_ sender: Any?) {
         zsp_set_tone_digits(zsp_tone_digits() != 0 ? 0 : 1)
+    }
+
+    @objc func openSync(_ sender: Any?) {
+        if composing, let client = self.client() { commit(client) }
+        SyncController.shared.showWindow()
+    }
+
+    override func activateServer(_ sender: Any!) {
+        super.activateServer(sender)
+        SyncController.shared.autoSyncIfDue()
     }
 
     @objc func openDataFolder(_ sender: Any?) {
