@@ -74,8 +74,8 @@ final class Store: ObservableObject {
     /// `-syncDemo paywall` when StoreKit has no products (e.g. launched outside Xcode): the
     /// test values of Products.storekit, so the layout can be shown.
     static let demoPlans = [
-        Plan(id: productIDs[0], name: "同步方案（年繳）", price: "NT$590", per: "年", offer: "免費試用 2 週"),
-        Plan(id: productIDs[1], name: "同步方案（月繳）", price: "NT$60", per: "月", offer: "免費試用 1 週"),
+        Plan(id: productIDs[0], name: "同步方案（年繳）", price: "NT$390", per: "年", offer: "免費試用 1 個月"),
+        Plan(id: productIDs[1], name: "同步方案（月繳）", price: "NT$39", per: "月", offer: nil),
     ]
     #endif
 

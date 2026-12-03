@@ -1,5 +1,5 @@
 #!/bin/bash
-# App Store screenshots (6.9", 1320×2868) for the iPhone app → marketing/appstore/screenshots/
+# App Store screenshots (6.9", 1320×2868) for the iPhone app → fastlane/screenshots/zh-Hant/
 #
 #   ios/scripts/appstore-screenshots.sh [simulator-udid]   (default: an "iPhone 17 Pro Max")
 #
@@ -15,7 +15,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 REPO=$PWD
-OUT=$REPO/marketing/appstore/screenshots
+OUT=$REPO/fastlane/screenshots/zh-Hant
 U=${1:-$(xcrun simctl list devices available | grep -m1 'iPhone 17 Pro Max (' | grep -oE '[0-9A-F-]{36}')}
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
