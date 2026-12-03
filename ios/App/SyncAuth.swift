@@ -110,7 +110,8 @@ final class PresentationAnchor: NSObject, ASWebAuthenticationPresentationContext
 }
 
 /// Small generic-password Keychain store (this device only, readable after first unlock so a
-/// sync can run when the app comes back from the background).
+/// sync can run when the app comes back from the background). Items go to the default access
+/// group, the first of keychain-access-groups in App.entitlements: the app's own, as before.
 enum Keychain {
     static let service = "im.taiwan.zhuyin.sync"
 
@@ -135,6 +136,43 @@ enum Keychain {
         var q = query(account)
         q[kSecValueData as String] = Data(value.utf8)
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(q as CFDictionary, nil)
+    }
+}
+
+/// The working recovery code as an iCloud Keychain item, so the user's other Apple devices
+/// (iPhone, iPad, the Mac input method: same access group) can set up 同步 with no steps.
+/// Failures are ignored: the code also stays in `Keychain` on this device.
+enum SharedCodeKeychain {
+    static let service = "im.taiwan.zhuyin.sync.code"
+    static let account = "code"
+    static let accessGroup = "2JNWA862PG.im.taiwan.zhuyin.shared"
+
+    private static var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account,
+         kSecAttrAccessGroup as String: accessGroup,
+         kSecAttrSynchronizable as String: kCFBooleanTrue as Any]
+    }
+
+    static func get() -> String? {
+        var q = query
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        return String(data: d, encoding: .utf8)
+    }
+
+    static func set(_ code: String) {
+        guard get() != code else { return }
+        let data = Data(code.utf8)
+        let s = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        guard s == errSecItemNotFound else { return }
+        var q = query
+        q[kSecValueData as String] = data
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
         SecItemAdd(q as CFDictionary, nil)
     }
 }
