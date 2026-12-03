@@ -35,4 +35,20 @@ char *zsp_drill_start(const char *text, const char *reading);
 int32_t zsp_drill_press(uint32_t key);
 uint32_t zsp_drill_expected(void);
 int32_t zsp_merge_user_file(const char *path); // merge another user.json in and save; 1 merged, 0 no file, -1 error
+// 加密同步 (crates/zsp-sync). Blocking network calls: don't call them on the main thread.
+// Status: 0 ok, or one of these.
+#define ZSP_SYNC_BAD_ARGS    (-1)  // bad arguments / engine not started
+#define ZSP_SYNC_NOT_LOGGED_IN (-2) // session expired or account deleted: log in again
+#define ZSP_SYNC_WRONG_CODE  (-3)  // the cloud copy was encrypted with another recovery code
+#define ZSP_SYNC_BAD_CODE    (-4)  // the recovery code is mistyped
+#define ZSP_SYNC_NETWORK     (-5)
+#define ZSP_SYNC_SERVER      (-6)
+// provider "google" or "apple"; returns the session token, or NULL with *status < 0 (status may be NULL)
+char *zsp_sync_login(const char *base_url, const char *provider, const char *id_token, int32_t *status);
+char *zsp_sync_new_code(void);                       // new recovery code "XXXX-XXXX-…" (8 groups of 4)
+char *zsp_sync_normalize_code(const char *text);     // canonical form of a typed code, NULL if invalid
+// sync the engine's user dictionary (and save user.json): >= 0 ok (bit 1 downloaded, bit 2 uploaded), < 0 status
+int32_t zsp_sync_run(const char *base_url, const char *token, const char *code);
+int32_t zsp_sync_logout(const char *base_url, const char *token);          // 0 or < 0 status
+int32_t zsp_sync_delete_account(const char *base_url, const char *token);  // 0 or < 0 status
 void zsp_string_free(char *p);
