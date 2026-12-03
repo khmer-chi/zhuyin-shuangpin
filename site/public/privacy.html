@@ -34,6 +34,7 @@ main ul{padding-left:1.4em}
 <p>手機 App 可以用 Apple 或 Google 帳號登入，Mac 和 Windows 版可以用 Google 帳號登入，在多台裝置間同步學過的字詞。不登入就不會傳送任何東西。</p>
 <ul>
 <li><strong>加密</strong>：學過的字詞在你的裝置上用「復原碼」導出的金鑰加密後才上傳（XChaCha20-Poly1305）。復原碼只存在你的裝置上，伺服器和我們都讀不到內容。</li>
+<li><strong>把復原碼帶到新裝置</strong>：iPhone 和 Mac 會把復原碼存進你的 iCloud 鑰匙圈（由 Apple 端對端加密），同一個 Apple ID 的裝置可自動取得。用 QR code 配對時，復原碼會加密成只有新裝置能解開的形式，經伺服器暫存最多 10 分鐘、新裝置取走後立即刪除；伺服器無法解讀。電腦顯示給手機掃的 QR code 不經過伺服器。</li>
 <li><strong>伺服器存的東西</strong>：登入服務給的帳號代號（Apple／Google 的使用者 ID，不存 Email 或姓名）、登入工作階段的雜湊值、加密後的詞庫和更新時間。伺服器在 Cloudflare（sync.zhuyin.taiwan.im）。</li>
 <li><strong>登入</strong>：由 Apple 或 Google 處理，請見各自的隱私權政策。登入憑證和復原碼存在裝置的鑰匙圈（iPhone、Mac），或以系統金鑰加密（Android；Windows 用 DPAPI）。電腦版的 Google 登入在你的預設瀏覽器裡進行。</li>
 <li><strong>刪除</strong>：在 App 或電腦版的同步畫面按「刪除帳號」，伺服器上的帳號、加密資料和訂閱紀錄會立即刪除。登出只是讓這台裝置停止同步，本機的字詞不受影響。刪除帳號不會取消訂閱，請到 App Store 或 Google Play 取消。</li>

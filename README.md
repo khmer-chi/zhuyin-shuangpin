@@ -97,7 +97,12 @@ xcodebuild -exportArchive -archivePath build/ZhuyinShuangpin.xcarchive -exportOp
 
 學過的詞可以在多台裝置間同步，伺服器只看得到加密過的資料。
 
-- 第一台裝置產生一組**復原碼**（32 個字元），加密金鑰由它導出（HKDF-SHA256 → XChaCha20-Poly1305），只存在裝置上。其他裝置輸入同一組復原碼才能讀。弄丟復原碼，雲端資料就救不回來（本機詞庫不受影響）。
+- 第一台裝置安靜地產生一組**復原碼**（32 個字元，不要求使用者抄），加密金鑰由它導出（HKDF-SHA256 → XChaCha20-Poly1305），只存在裝置上。弄丟所有裝置上的復原碼，雲端資料就救不回來（本機詞庫不受影響）。
+- 新裝置拿到復原碼的方式（`crates/zsp-sync/src/pair.rs`），依序：
+  1. **iCloud 鑰匙圈**（iPhone、Mac）：可同步的鑰匙圈項目，服務 `im.taiwan.zhuyin.sync.code`、帳號 `code`、群組 `2JNWA862PG.im.taiwan.zhuyin.shared`。同一個 Apple ID 的裝置登入後自動帶入，用同步驗證，碼不對就忽略。Mac 版要嵌入 Developer ID 描述檔 `macos/ZhuyinShuangpin.provisionprofile` 才有這個權限（`package.sh` 會放進去；`build.sh` 的開發版沒有）。
+  2. **QR 配對**（`ZSP:P:…`）：新裝置產生一次性 X25519 金鑰，QR 裡是公鑰；已同步的手機掃描後把復原碼加密給它，放在伺服器 `/v1/pair/{id}`（同帳號、10 分鐘、讀一次就刪）。公鑰經相機傳遞，伺服器只轉送密文、也換不掉公鑰。
+  3. **電腦顯示復原碼 QR**（`ZSP:C:…`）：給新手機掃，不經伺服器。
+  4. 手動輸入（只有兩台都是電腦時才需要）。
 - 每個詞分裝置計次、忘掉的詞會留下記錄，所以合併順序不影響結果，在一台忘掉的詞也不會被別台的舊資料同步回來（`zsp-core` 的 `UserDict::merge`）。
 - `crates/zsp-sync`：復原碼、加解密、同步流程（下載 → 合併 → 有新東西才上傳；別台剛寫過就重來）。
 - `sync/`：Cloudflare Worker + D1。登入用 Google／Apple 的 ID token 換工作階段，每個帳號存一份加密資料和版本號。也能刪除帳號（App Store 規定）。
@@ -120,10 +125,10 @@ npx wrangler deploy
 
 Google 登入已設定（Cloud 專案 `zhuyin-shuangpin`，同意畫面已正式發布，任何 Google 帳號都能登入）。iPhone（關於 → 同步學過的詞；Apple／Google 登入）和 Android（設定 → 同步設定；Google 登入，Credential Manager）已接上；Android 正式版要把 release 簽章的 SHA-1 加進 OAuth 用戶端。Mac、Windows 見下方。訂閱見下方「同步方案」；Mac／Windows 還沒有購買畫面，伺服器回 402 時顯示「需要訂閱」。
 
-**Mac／Windows（只有 Google 登入）**：輸入法選單（Mac 選單列 ㄓ 圖示、Windows 工作列 中/英 按鈕右鍵）→「同步…」。登入在預設瀏覽器進行（Google 的 installed-app 流程：`http://127.0.0.1:<隨機埠>/` 接回呼 + PKCE，程式在 `crates/zsp-sync/src/oauth.rs`，feature `desktop-oauth`，兩個平台共用）。第一台裝置產生復原碼，否則輸入別台的；之後使用輸入法時安靜同步，最多每 10 分鐘一次（在詞庫複本上連網，結果再合併回執行中的引擎，打字不用等）。
+**Mac／Windows（只有 Google 登入）**：輸入法選單（Mac 選單列 ㄓ 圖示、Windows 工作列 中/英 按鈕右鍵）→「同步…」。登入在預設瀏覽器進行（Google 的 installed-app 流程：`http://127.0.0.1:<隨機埠>/` 接回呼 + PKCE，程式在 `crates/zsp-sync/src/oauth.rs`，feature `desktop-oauth`，兩個平台共用）。第一台裝置自動產生復原碼；新裝置用 iCloud 鑰匙圈（Mac）、QR 配對或手動輸入取得；之後使用輸入法時安靜同步，最多每 10 分鐘一次（在詞庫複本上連網，結果再合併回執行中的引擎，打字不用等）。
 
 - **要先設定**：Google「桌面」用戶端（`999109964231-pkcvrjshfv7kd35omphnbjpo89kvvl8k`）換 token 時一定要帶 client secret（Google 說明這種密鑰不算機密，會跟著 App 發佈，但不放進 git）。建置前放進 `secrets/google-desktop-client-secret`（已忽略）或環境變數 `ZSP_GOOGLE_DESKTOP_SECRET`，`./macos/build.sh`、`windows/package.sh` 會編進去；沒有的話登入會顯示「缺少桌面用戶端密鑰」。
-- Mac：token 和復原碼存在登入鑰匙圈（服務名 `dev.zsp.inputmethod.ZhuyinShuangpin.sync`）。開發版是臨時簽名，每次重編後第一次讀鑰匙圈可能會詢問。看畫面不用安裝：`target/macos/ZhuyinShuangpin.app/Contents/MacOS/ZhuyinShuangpin --sync-window signin|progress|new|enter|ready [--snapshot 檔名.png]`（假資料，不存不傳）。
+- Mac：token 和復原碼存在登入鑰匙圈（服務名 `dev.zsp.inputmethod.ZhuyinShuangpin.sync`）。開發版是臨時簽名，每次重編後第一次讀鑰匙圈可能會詢問。看畫面不用安裝：`target/macos/ZhuyinShuangpin.app/Contents/MacOS/ZhuyinShuangpin --sync-window signin|progress|new|enter|ready|joining|pair|pair-wait|joined|showcode|showqr [--snapshot 檔名.png]`（假資料，不存不傳）。
 - Windows：同步視窗跑在自己的程序（`rundll32 zhuyin_shuangpin.dll,SyncWindow`，不在打字的 App 裡等瀏覽器）；token 和復原碼用 DPAPI 加密存在 `%APPDATA%\ZhuyinShuangpin\sync.dat`，上次同步時間在 `sync-state.json`。Windows 上 HTTPS 用系統的 SChannel 和憑證庫（交叉編譯不需要 C 工具鏈）。還沒在真的 Windows 上跑過。
 - 沒做 Mac 的 Sign in with Apple：要在 Developer ID 版本嵌入有 Sign in with Apple 能力的描述檔（輸入法的 bundle id 要另建 App ID、併入 `im.taiwan.zhuyin` 的群組），伺服器的 `APPLE_CLIENT_IDS` 也要加上它。帳號依登入身分區分：iPhone 用 Apple 登入的帳號和 Google 帳號是兩個帳號，就算輸入同一組復原碼也不會互通；要讓電腦一起同步，手機請改用 Google 登入。
 
