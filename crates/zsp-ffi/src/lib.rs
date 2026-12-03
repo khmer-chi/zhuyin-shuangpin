@@ -364,8 +364,10 @@ pub unsafe extern "C" fn zsp_merge_user_file(path: *const c_char) -> i32 {
     };
     let Ok(other) = UserDict::from_json(&text) else { return -1 };
     with(|g| {
-        g.engine.user.merge(&other);
-        save(g);
+        if !g.engine.user.covers(&other) {
+            g.engine.user.merge(&other);
+            save(g);
+        }
         1
     })
     .unwrap_or(-1)
@@ -467,9 +469,259 @@ pub unsafe extern "C" fn zsp_string_free(p: *mut c_char) {
     }
 }
 
+// ---- encrypted sync (crates/zsp-sync) ----
+//
+// Blocking network calls: call them off the main thread. Status codes (also in zsp.h):
+// 0 ok, -1 bad arguments / engine not started, -2 not logged in (log in again),
+// -3 the cloud copy was made with another recovery code, -4 the recovery code is mistyped,
+// -5 network error, -6 server error.
+
+const SYNC_BAD_ARGS: i32 = -1;
+
+fn sync_status(e: &zsp_sync::Error) -> i32 {
+    use zsp_sync::Error::*;
+    match e {
+        NotLoggedIn => -2,
+        WrongKey => -3,
+        BadCode => -4,
+        Network(_) => -5,
+        Server(..) => -6,
+    }
+}
+
+/// Non-null C string as &str.
+unsafe fn arg<'a>(p: *const c_char) -> Option<&'a str> {
+    if p.is_null() {
+        return None;
+    }
+    CStr::from_ptr(p).to_str().ok()
+}
+
+/// Exchange a Google / Apple ID token (`provider` "google" or "apple") at `base_url` for a
+/// session token. Returns the token (free with `zsp_string_free`), or NULL with `*status`
+/// set to a negative status (`status` may be NULL).
+///
+/// # Safety
+/// The strings must be valid NUL-terminated UTF-8; `status` NULL or a valid pointer.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_sync_login(
+    base_url: *const c_char,
+    provider: *const c_char,
+    id_token: *const c_char,
+    status: *mut i32,
+) -> *mut c_char {
+    let (code, token) = match (arg(base_url), arg(provider), arg(id_token)) {
+        (Some(b), Some(p), Some(t)) => match zsp_sync::Client::login(b, p, t) {
+            Ok(token) => (0, out(token)),
+            Err(e) => (sync_status(&e), std::ptr::null_mut()),
+        },
+        _ => (SYNC_BAD_ARGS, std::ptr::null_mut()),
+    };
+    if !status.is_null() {
+        *status = code;
+    }
+    token
+}
+
+/// A new random recovery code, "XXXX-XXXX-…" (8 groups of 4). Free with `zsp_string_free`.
+#[no_mangle]
+pub extern "C" fn zsp_sync_new_code() -> *mut c_char {
+    out(zsp_sync::RecoveryCode::generate().to_display())
+}
+
+/// A typed recovery code in its canonical form (forgives case, spaces, I/L/O), or NULL if
+/// it isn't a valid code. Free with `zsp_string_free`.
+///
+/// # Safety
+/// `text` must be a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_sync_normalize_code(text: *const c_char) -> *mut c_char {
+    arg(text)
+        .and_then(|t| zsp_sync::RecoveryCode::parse(t).ok())
+        .map(|c| out(c.to_display()))
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// Sync the engine's user dictionary: take in user.json as another process (the keyboard)
+/// left it, then download, merge, upload — without holding the engine during the network
+/// calls — and save user.json. Returns ≥ 0 on success (bit 1: words were downloaded,
+/// bit 2: words were uploaded), or a negative status.
+fn sync_engine(client: &zsp_sync::Client, code: &zsp_sync::RecoveryCode) -> i32 {
+    let Some(mut copy) = with(|g| {
+        take_in_user_file(g);
+        g.engine.user.clone()
+    }) else {
+        return SYNC_BAD_ARGS;
+    };
+    match client.sync(code, &mut copy) {
+        Ok(r) => {
+            if r.downloaded {
+                with(|g| {
+                    g.engine.user.merge(&copy);
+                    save(g);
+                });
+            }
+            r.downloaded as i32 | (r.uploaded as i32) << 1
+        }
+        Err(e) => sync_status(&e),
+    }
+}
+
+/// Merge in user.json from disk if it has something the engine doesn't (another process
+/// sharing the folder may have written it since we loaded it), and save the union.
+fn take_in_user_file(g: &mut Global) {
+    let Ok(text) = std::fs::read_to_string(&g.user_path) else { return };
+    let Ok(disk) = UserDict::from_json(&text) else { return };
+    if !g.engine.user.covers(&disk) {
+        g.engine.user.merge(&disk);
+        save(g);
+    }
+}
+
+/// See `sync_engine`.
+///
+/// # Safety
+/// The strings must be valid NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_sync_run(base_url: *const c_char, token: *const c_char, code: *const c_char) -> i32 {
+    let (Some(b), Some(t), Some(c)) = (arg(base_url), arg(token), arg(code)) else { return SYNC_BAD_ARGS };
+    match zsp_sync::RecoveryCode::parse(c) {
+        Ok(code) => sync_engine(&zsp_sync::Client::new(b, t), &code),
+        Err(e) => sync_status(&e),
+    }
+}
+
+/// End the session on the server. 0 or a negative status.
+///
+/// # Safety
+/// The strings must be valid NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_sync_logout(base_url: *const c_char, token: *const c_char) -> i32 {
+    let (Some(b), Some(t)) = (arg(base_url), arg(token)) else { return SYNC_BAD_ARGS };
+    zsp_sync::Client::new(b, t).logout().map_or_else(|e| sync_status(&e), |_| 0)
+}
+
+/// Delete the account and its cloud copy (local words stay). 0 or a negative status.
+///
+/// # Safety
+/// The strings must be valid NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_sync_delete_account(base_url: *const c_char, token: *const c_char) -> i32 {
+    let (Some(b), Some(t)) = (arg(base_url), arg(token)) else { return SYNC_BAD_ARGS };
+    zsp_sync::Client::new(b, t).delete_account().map_or_else(|e| sync_status(&e), |_| 0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cs(s: &str) -> CString {
+        CString::new(s).unwrap()
+    }
+
+    unsafe fn take(p: *mut c_char) -> Option<String> {
+        if p.is_null() {
+            return None;
+        }
+        let s = CStr::from_ptr(p).to_str().unwrap().to_string();
+        zsp_string_free(p);
+        Some(s)
+    }
+
+    #[test]
+    fn recovery_codes_through_the_c_api() {
+        unsafe {
+            let code = take(zsp_sync_new_code()).unwrap();
+            assert_eq!(code.len(), 39);
+            let sloppy = cs(&code.to_lowercase().replace('-', " "));
+            assert_eq!(take(zsp_sync_normalize_code(sloppy.as_ptr())).as_deref(), Some(code.as_str()));
+            assert!(take(zsp_sync_normalize_code(cs("ABCD-EFGH").as_ptr())).is_none());
+            assert!(take(zsp_sync_normalize_code(std::ptr::null())).is_none());
+            assert_ne!(take(zsp_sync_new_code()).unwrap(), code);
+        }
+    }
+
+    #[test]
+    fn sync_statuses() {
+        use zsp_sync::Error::*;
+        assert_eq!(sync_status(&NotLoggedIn), -2);
+        assert_eq!(sync_status(&WrongKey), -3);
+        assert_eq!(sync_status(&BadCode), -4);
+        assert_eq!(sync_status(&Network("x".into())), -5);
+        assert_eq!(sync_status(&Server(500, "x".into())), -6);
+        unsafe {
+            let (b, t) = (cs("http://127.0.0.1:9"), cs("token"));
+            // a mistyped code fails before any network call
+            assert_eq!(zsp_sync_run(b.as_ptr(), t.as_ptr(), cs("nope").as_ptr()), -4);
+            assert_eq!(zsp_sync_run(b.as_ptr(), std::ptr::null(), cs("nope").as_ptr()), -1);
+            let mut status = 1;
+            assert!(zsp_sync_login(b.as_ptr(), std::ptr::null(), t.as_ptr(), &mut status).is_null());
+            assert_eq!(status, -1);
+            // nothing listens on port 9
+            assert!(zsp_sync_login(b.as_ptr(), cs("google").as_ptr(), t.as_ptr(), &mut status).is_null());
+            assert_eq!(status, -5);
+            assert_eq!(zsp_sync_logout(b.as_ptr(), t.as_ptr()), -5);
+        }
+    }
+
+    #[test]
+    fn takes_in_words_another_process_saved() {
+        let dir = std::env::temp_dir().join(format!("zsp-take-in-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut g = load(&dir, &dir).unwrap();
+        let k = |z: &str| vec![z.to_string()];
+        g.engine.user.learn("課金", &k("ㄎㄜˋㄐㄧㄣ"));
+        save(&g);
+        // the keyboard (another process) learned a word and saved after we loaded
+        let mut kb = UserDict::from_json(&std::fs::read_to_string(&g.user_path).unwrap()).unwrap();
+        kb.learn("美", &k("ㄇㄟˇ"));
+        std::fs::write(&g.user_path, kb.to_json()).unwrap();
+        g.engine.user.learn("課金", &k("ㄎㄜˋㄐㄧㄣ"));
+        take_in_user_file(&mut g);
+        assert_eq!(g.engine.user.count("美", &k("ㄇㄟˇ")), 1);
+        assert_eq!(g.engine.user.count("課金", &k("ㄎㄜˋㄐㄧㄣ")), 2);
+        let saved = UserDict::from_json(&std::fs::read_to_string(&g.user_path).unwrap()).unwrap();
+        assert_eq!(saved.count("課金", &k("ㄎㄜˋㄐㄧㄣ")), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Through the C API against the local server (see zsp-sync's ignored test):
+    /// `ZSP_SYNC_URL=http://localhost:8788 cargo test -p zsp-ffi -- --ignored`.
+    #[test]
+    #[ignore]
+    fn engine_syncs_through_the_server() {
+        let base = std::env::var("ZSP_SYNC_URL").unwrap_or_else(|_| "http://localhost:8788".into());
+        let who = format!("ffi-{}", std::process::id());
+        let token = zsp_sync::Client::login_dev(&base, &who).unwrap();
+        let code = zsp_sync::RecoveryCode::generate();
+        let k = |z: &str| vec![z.to_string()];
+        // another device puts a word in the cloud
+        let mut other = UserDict::default();
+        other.learn("美", &k("ㄇㄟˇ"));
+        zsp_sync::Client::new(&base, &token).sync(&code, &mut other).unwrap();
+
+        let dir = std::env::temp_dir().join(format!("zsp-ffi-sync-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (b, t, c) = (cs(&base), cs(&token), cs(&code.to_display()));
+        unsafe {
+            assert!(zsp_init(cs(dir.to_str().unwrap()).as_ptr()) >= 0);
+            with(|g| g.engine.user.learn("課金", &k("ㄎㄜˋㄐㄧㄣ")));
+            assert_eq!(zsp_sync_run(b.as_ptr(), t.as_ptr(), c.as_ptr()), 3, "downloaded and uploaded");
+            assert_eq!(with(|g| g.engine.user.count("美", &k("ㄇㄟˇ"))), Some(1));
+            let saved = UserDict::from_json(&std::fs::read_to_string(dir.join("user.json")).unwrap()).unwrap();
+            assert_eq!(saved.count("美", &k("ㄇㄟˇ")), 1);
+            assert_eq!(zsp_sync_run(b.as_ptr(), t.as_ptr(), c.as_ptr()), 0, "nothing new");
+            let wrong = cs(&zsp_sync::RecoveryCode::generate().to_display());
+            assert_eq!(zsp_sync_run(b.as_ptr(), t.as_ptr(), wrong.as_ptr()), -3);
+            assert_eq!(zsp_sync_delete_account(b.as_ptr(), t.as_ptr()), 0);
+            assert_eq!(zsp_sync_run(b.as_ptr(), t.as_ptr(), c.as_ptr()), -2);
+        }
+        let mut status = 0;
+        let fake = cs("not-a-real-id-token");
+        assert!(unsafe { zsp_sync_login(cs(&base).as_ptr(), cs("google").as_ptr(), fake.as_ptr(), &mut status) }.is_null());
+        assert_eq!(status, -2, "the server answers 401 to a malformed ID token");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn reads_settings() {

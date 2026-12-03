@@ -4,22 +4,30 @@ import UIKit
 
 @main
 struct ZhuyinApp: App {
+    @Environment(\.scenePhase) private var phase
+
     init() { ZspEngine.start() }
 
     var body: some Scene {
         WindowGroup { RootView() }
+            .onChange(of: phase) { p in
+                // pick up what the keyboard learned and what other devices synced, quietly
+                if p == .active { Task { await SyncModel.shared.sync(quiet: true) } }
+            }
     }
 }
 
 enum Tab: String { case start, scheme, preview, practice, about }
 
 struct RootView: View {
-    @State private var tab: Tab = {
-        // `-tab preview` opens a given tab (used for screenshots)
+    /// `-tab preview` opens a given tab (used for screenshots); `-tab sync` opens 關於 → 同步
+    static let launchTab: String? = {
         let args = ProcessInfo.processInfo.arguments
-        if let i = args.firstIndex(of: "-tab"), i + 1 < args.count, let t = Tab(rawValue: args[i + 1]) { return t }
-        return .start
+        guard let i = args.firstIndex(of: "-tab"), i + 1 < args.count else { return nil }
+        return args[i + 1]
     }()
+
+    @State private var tab: Tab = launchTab == "sync" ? .about : launchTab.flatMap(Tab.init(rawValue:)) ?? .start
 
     var body: some View {
         TabView(selection: $tab) {
@@ -27,7 +35,8 @@ struct RootView: View {
             SchemeView().tabItem { Label("鍵位", systemImage: "square.grid.3x3") }.tag(Tab.scheme)
             PreviewScreen().tabItem { Label("試打", systemImage: "character.cursor.ibeam") }.tag(Tab.preview)
             PracticeScreen().tabItem { Label("練習", systemImage: "graduationcap") }.tag(Tab.practice)
-            AboutView().tabItem { Label("關於", systemImage: "info.circle") }.tag(Tab.about)
+            AboutView(showSync: Self.launchTab == "sync").tabItem { Label("關於", systemImage: "info.circle") }
+                .tag(Tab.about)
         }
         .tint(Color(Palette.initial))
     }
@@ -142,9 +151,25 @@ struct KeyMapGrid: View {
 }
 
 struct AboutView: View {
+    @State var showSync = false
+    @ObservedObject private var sync = SyncModel.shared
+
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    NavigationLink {
+                        SyncView()
+                    } label: {
+                        LabeledContent {
+                            Text(sync.ready ? "已開啟" : "未開啟")
+                        } label: {
+                            Label("同步學過的詞", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                    }
+                } footer: {
+                    Text("在 iPhone、iPad、Mac 之間同步，端對端加密。")
+                }
                 Section("資料來源與授權") {
                     Credit(title: "詞頻", detail: "國家教育研究院〈通用詞頻表〉，CC BY")
                     Credit(title: "讀音", detail: "McBopomofo 小麥注音輸入法資料，MIT License")
@@ -161,6 +186,7 @@ struct AboutView: View {
                 }
             }
             .navigationTitle("關於")
+            .navigationDestination(isPresented: $showSync) { SyncView() }
         }
     }
 }

@@ -88,6 +88,15 @@ enum ZspEngine {
         return started
     }
 
+    /// Take in user.json as the other process left it (the app saves words downloaded by
+    /// 同步 there). In a keyboard without full access, also the App Group copy if readable.
+    static func reloadUserWords() {
+        guard started else { return }
+        var urls = [ZspPaths.userDir]
+        if let g = ZspPaths.groupDir, g != ZspPaths.userDir { urls.append(g) }
+        for u in urls { zsp_merge_user_file(u.appendingPathComponent("user.json").path) }
+    }
+
     /// Take ownership of a string returned by the core.
     static func take(_ p: UnsafeMutablePointer<CChar>?) -> String? {
         guard let p else { return nil }
