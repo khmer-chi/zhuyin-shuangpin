@@ -6,8 +6,8 @@
 #   ./macos/package.sh --dev           # no certificates: ad-hoc app, unsigned pkg (-dev.pkg), no notarization
 #   ./macos/package.sh --skip-build    # reuse target/macos/ZhuyinShuangpin.app
 #
-# The pkg installs into /Library/Input Methods (all users) with dict.bin / lm.bin inside the
-# app's Resources; user files stay in ~/Library/Application Support/ZhuyinShuangpin.
+# The pkg installs for the current user into ~/Library/Input Methods (no admin password, usable
+# without logging out) with dict.bin / lm.bin inside the app's Resources; user files stay in ~/Library/Application Support/ZhuyinShuangpin.
 # Env: ZSP_DATA_DIR (default data/generated), ZSP_APP_IDENTITY, ZSP_INSTALLER_IDENTITY,
 # ZSP_NOTARY_PROFILE (default zsp-notary).
 set -euo pipefail
@@ -117,24 +117,26 @@ codesign -d --verbose=2 "$STAGED" 2>&1 | grep -E '^(Authority|TeamIdentifier|Tim
 # ---------- installer scripts and texts ----------
 cat > "$STAGE/scripts/postinstall" <<'EOS'
 #!/bin/bash
-# Runs as root after the app is copied to /Library/Input Methods.
-APP="${3%/}/Library/Input Methods/ZhuyinShuangpin.app"
-# quit the running copy; the system starts the new one the next time the input method is used
-/usr/bin/pkill -x ZhuyinShuangpin || true
-[ "${3%/}" = "" ] || exit 0   # installed onto another volume: nothing to register now
-USER_NAME=$(/usr/bin/stat -f %Su /dev/console)
-if [ -n "$USER_NAME" ] && [ "$USER_NAME" != root ] && [ "$USER_NAME" != loginwindow ]; then
-  HOME_DIR=$(/usr/bin/dscl . -read "/Users/$USER_NAME" NFSHomeDirectory 2>/dev/null | /usr/bin/awk '{print $2}')
-  # an older per-user copy (developer install) has the same bundle id and would shadow this one
-  if [ -n "$HOME_DIR" ] && [ -d "$HOME_DIR/Library/Input Methods/ZhuyinShuangpin.app" ]; then
-    /bin/rm -rf "$HOME_DIR/Library/Input Methods/ZhuyinShuangpin.app"
+# Runs after the app is copied to ~/Library/Input Methods (current-user install, no admin
+# password). A per-user input method is picked up right away; /Library ones need a logout.
+DEST="${2%/}"
+case "$DEST" in */Input\ Methods) ;; *) DEST="$HOME/Library/Input Methods" ;; esac
+APP="$DEST/ZhuyinShuangpin.app"
+run_as_user() {
+  if [ "$(/usr/bin/id -u)" = 0 ]; then
+    U=$(/usr/bin/stat -f %Su /dev/console)
+    [ -n "$U" ] && [ "$U" != root ] && [ "$U" != loginwindow ] || return 0
+    /bin/launchctl asuser "$(/usr/bin/id -u "$U")" /usr/bin/sudo -u "$U" "$@"
+  else
+    "$@"
   fi
-  USER_ID=$(/usr/bin/id -u "$USER_NAME")
-  # the text input agent caches the list of input sources; restart it so the new bundle is seen
-  /bin/launchctl asuser "$USER_ID" /usr/bin/sudo -u "$USER_NAME" /usr/bin/killall TextInputMenuAgent 2>/dev/null || true
-  /bin/sleep 1
-  /bin/launchctl asuser "$USER_ID" /usr/bin/sudo -u "$USER_NAME" "$APP/Contents/MacOS/ZhuyinShuangpin" --register || true
-fi
+}
+# quit the running copy; the system starts the new one the next time the input method is used
+run_as_user /usr/bin/pkill -x ZhuyinShuangpin || true
+# the text input agent caches the list of input sources; restart it so the new bundle is seen
+run_as_user /usr/bin/killall TextInputMenuAgent 2>/dev/null || true
+/bin/sleep 1
+run_as_user "$APP/Contents/MacOS/ZhuyinShuangpin" --register || true
 exit 0
 EOS
 chmod 755 "$STAGE/scripts/postinstall"
@@ -154,7 +156,7 @@ EOS
 step "建立安裝檔"
 COMPONENT_PLIST="$STAGE/component.plist"
 pkgbuild --analyze --root "$STAGE/root" "$COMPONENT_PLIST" >/dev/null
-# install exactly at /Library/Input Methods, never "relocate" onto another copy with the same bundle id
+# install exactly at ~/Library/Input Methods, never "relocate" onto another copy with the same bundle id
 /usr/libexec/PlistBuddy -c "Set :0:BundleIsRelocatable false" \
   -c "Set :0:BundleIsVersionChecked false" \
   -c "Set :0:BundleOverwriteAction upgrade" "$COMPONENT_PLIST"
@@ -169,7 +171,7 @@ cat > "$STAGE/distribution.xml" <<EOS
   <title>注音雙拼</title>
   <conclusion file="conclusion.html" mime-type="text/html"/>
   <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
-  <domains enable_localSystem="true" enable_anywhere="false" enable_currentUserHome="false"/>
+  <domains enable_localSystem="false" enable_anywhere="false" enable_currentUserHome="true"/>
   <volume-check>
     <allowed-os-versions><os-version min="$MIN_MACOS"/></allowed-os-versions>
   </volume-check>
