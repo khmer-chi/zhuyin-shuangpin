@@ -13,3 +13,8 @@ art/**/chk*.png
 
 # local build secrets (Google desktop OAuth client secret, see crates/zsp-sync/build.rs)
 /secrets
+vendor/bundle/
+# App Review contact details stay in App Store Connect, not in the repo
+fastlane/metadata/review_information/*
+!fastlane/metadata/review_information/notes.txt
+fastlane/report.xml

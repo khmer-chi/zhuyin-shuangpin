@@ -1,0 +1,19 @@
+# Store listings only; building/signing stays in the platform scripts (see README).
+# App Store Connect API key: secrets/asc-api-key.json (gitignored; key id, issuer, path to the .p8).
+#   bundle exec fastlane deliver download_metadata --api_key_path secrets/asc-api-key.json  # pull the live listing
+#   bundle exec fastlane ios metadata      # push fastlane/metadata + fastlane/screenshots to App Store Connect
+default_platform(:ios)
+
+platform :ios do
+  desc "Upload the listing text and screenshots (no binary, no submission for review)"
+  lane :metadata do
+    deliver(
+      api_key_path: File.expand_path("../secrets/asc-api-key.json", __dir__),
+      skip_binary_upload: true,
+      submit_for_review: false,
+      overwrite_screenshots: true,
+      force: true,
+      run_precheck_before_submit: false,
+    )
+  end
+end
