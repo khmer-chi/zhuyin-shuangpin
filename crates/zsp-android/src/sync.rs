@@ -1,0 +1,184 @@
+//! Encrypted sync of the learned words (`zsp-sync`) for the 同步 screen.
+//!
+//! Every network call blocks; Kotlin runs them off the main thread. Results are
+//! tab-separated: "ok" and the payload, or an error kind and a message for the user.
+//! Kinds: bad_code, wrong_key, not_logged_in, network, server, not_ready.
+
+use zsp_core::UserDict;
+use zsp_sync::{Client, Error, RecoveryCode};
+
+use crate::Ime;
+
+fn fail(e: &Error) -> String {
+    let kind = match e {
+        Error::BadCode => "bad_code",
+        Error::WrongKey => "wrong_key",
+        Error::NotLoggedIn => "not_logged_in",
+        Error::Network(_) => "network",
+        Error::Server(..) => "server",
+    };
+    let msg: String = e.to_string().replace(['\t', '\n', '\r'], " ").chars().take(200).collect();
+    format!("{kind}\t{msg}")
+}
+
+fn done(r: Result<(), Error>) -> String {
+    r.map_or_else(|e| fail(&e), |_| "ok".to_string())
+}
+
+/// Exchange a Google ID token for a session token: "ok\t<token>".
+pub fn login(base: &str, provider: &str, id_token: &str) -> String {
+    Client::login(base, provider, id_token).map_or_else(|e| fail(&e), |t| format!("ok\t{t}"))
+}
+
+/// A fresh recovery code, as shown to the user ("XXXX-XXXX-…").
+pub fn new_code() -> String {
+    RecoveryCode::generate().to_display()
+}
+
+/// A typed recovery code in its display form, or None if it is mistyped.
+pub fn normalize_code(text: &str) -> Option<String> {
+    RecoveryCode::parse(text).ok().map(|c| c.to_display())
+}
+
+/// "ok\t1" if the account already has synced data (another device made the code).
+pub fn has_data(base: &str, token: &str) -> String {
+    Client::new(base, token).has_data().map_or_else(|e| fail(&e), |b| format!("ok\t{}", b as u8))
+}
+
+/// Sync a copy of the user dictionary: "ok\t<downloaded 0/1>\t<uploaded 0/1>", and
+/// the merged copy when it has words the device didn't (to hand to `Ime::absorb`).
+pub fn sync(base: &str, token: &str, code: &str, mut local: UserDict) -> (String, Option<UserDict>) {
+    let code = match RecoveryCode::parse(code) {
+        Ok(c) => c,
+        Err(e) => return (fail(&e), None),
+    };
+    match Client::new(base, token).sync(&code, &mut local) {
+        Ok(r) => (format!("ok\t{}\t{}", r.downloaded as u8, r.uploaded as u8), r.downloaded.then_some(local)),
+        Err(e) => (fail(&e), None),
+    }
+}
+
+pub fn logout(base: &str, token: &str) -> String {
+    done(Client::new(base, token).logout())
+}
+
+pub fn delete_account(base: &str, token: &str) -> String {
+    done(Client::new(base, token).delete_account())
+}
+
+impl Ime {
+    /// Merge synced words into the live dictionary and save user.json. The network
+    /// part runs on a copy, so typing isn't blocked meanwhile; merging is order-free,
+    /// so words learned during the sync are kept. True if anything changed.
+    pub fn absorb(&mut self, synced: &UserDict) -> bool {
+        if self.engine.user.covers(synced) {
+            return false;
+        }
+        self.engine.user.merge(synced);
+        self.save();
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn tmp() -> PathBuf {
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let d = std::env::temp_dir().join(format!("zsp-android-sync-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn k(z: &str) -> Vec<String> {
+        vec![z.to_string()]
+    }
+
+    #[test]
+    fn codes_round_trip_and_reject_typos() {
+        let c = new_code();
+        assert_eq!(c.len(), 39);
+        assert_eq!(normalize_code(&c.to_lowercase().replace('-', " ")).as_deref(), Some(c.as_str()));
+        assert_eq!(normalize_code(&c[..20]), None);
+        assert_eq!(normalize_code("not a code"), None);
+    }
+
+    #[test]
+    fn errors_are_one_line_with_a_kind() {
+        let (r, merged) = sync("http://127.0.0.1:9", "t", "bad", UserDict::default());
+        assert!(r.starts_with("bad_code\t"), "{r}");
+        assert!(merged.is_none());
+        let (r, _) = sync("http://127.0.0.1:9", "t", &new_code(), UserDict::default());
+        assert!(r.starts_with("network\t"), "{r}");
+        assert_eq!(r.matches('\t').count(), 1);
+        assert!(!r.contains('\n'));
+        assert!(login("http://127.0.0.1:9", "google", "x").starts_with("network\t"));
+        assert!(logout("http://127.0.0.1:9", "t").starts_with("network\t"));
+    }
+
+    #[test]
+    fn absorb_merges_and_saves() {
+        let dir = tmp();
+        let mut ime = Ime::new(&dir, &dir).unwrap();
+        ime.engine.user.learn("課金", &k("ㄎㄜˋㄐㄧㄣ"));
+        let mut other = UserDict::default();
+        other.learn("美", &k("ㄇㄟˇ"));
+        assert!(ime.absorb(&other));
+        assert!(!ime.absorb(&other));
+        assert_eq!(ime.engine.user.count("課金", &k("ㄎㄜˋㄐㄧㄣ")), 1);
+        let saved = UserDict::from_json(&std::fs::read_to_string(dir.join("user.json")).unwrap()).unwrap();
+        assert_eq!(saved.count("美", &k("ㄇㄟˇ")), 1);
+        assert_eq!(saved.device(), ime.engine.user.device());
+    }
+
+    /// The JNI-level flow against a local server with DEV_LOGIN=1:
+    /// `cd sync && npx wrangler dev --port 8789`, then
+    /// `ZSP_SYNC_URL=http://localhost:8789 cargo test -p zsp-android -- --ignored`.
+    #[test]
+    #[ignore]
+    fn two_phones_sync_through_the_server() {
+        let base = std::env::var("ZSP_SYNC_URL").unwrap_or_else(|_| "http://localhost:8789".into());
+        let who = format!("android-{}", std::process::id());
+        let (d1, d2) = (tmp(), tmp());
+        let (mut a, mut b) = (Ime::new(&d1, &d1).unwrap(), Ime::new(&d2, &d2).unwrap());
+        let ta = Client::login_dev(&base, &who).unwrap();
+        let tb = Client::login_dev(&base, &who).unwrap();
+
+        // first phone: no data yet, so it makes the code
+        assert_eq!(has_data(&base, &ta), "ok\t0");
+        let code = new_code();
+        a.engine.user.learn("課金", &k("ㄎㄜˋㄐㄧㄣ"));
+        let (r, merged) = sync(&base, &ta, &code, a.engine.user.clone());
+        assert_eq!(r, "ok\t0\t1");
+        assert!(merged.is_none());
+
+        // second phone types the code (sloppily)
+        assert_eq!(has_data(&base, &tb), "ok\t1");
+        let typed = normalize_code(&code.to_lowercase()).unwrap();
+        b.engine.user.learn("美", &k("ㄇㄟˇ"));
+        let (r, merged) = sync(&base, &tb, &typed, b.engine.user.clone());
+        assert_eq!(r, "ok\t1\t1");
+        b.engine.user.learn("美", &k("ㄇㄟˇ")); // typed meanwhile: must survive the merge
+        assert!(b.absorb(&merged.unwrap()));
+        assert_eq!(b.engine.user.count("課金", &k("ㄎㄜˋㄐㄧㄣ")), 1);
+        assert_eq!(b.engine.user.count("美", &k("ㄇㄟˇ")), 2);
+        let saved = std::fs::read_to_string(d2.join("user.json")).unwrap();
+        assert!(saved.contains("課金"));
+
+        let (r, merged) = sync(&base, &ta, &code, a.engine.user.clone());
+        assert_eq!(r, "ok\t1\t0");
+        a.absorb(&merged.unwrap());
+        assert_eq!(a.engine.user.count("美", &k("ㄇㄟˇ")), 1);
+
+        // the wrong code can't read it
+        let (r, _) = sync(&base, &ta, &new_code(), a.engine.user.clone());
+        assert!(r.starts_with("wrong_key\t"), "{r}");
+
+        assert_eq!(logout(&base, &tb), "ok");
+        assert!(has_data(&base, &tb).starts_with("not_logged_in\t"));
+        assert_eq!(delete_account(&base, &ta), "ok");
+        assert!(has_data(&base, &ta).starts_with("not_logged_in\t"));
+    }
+}

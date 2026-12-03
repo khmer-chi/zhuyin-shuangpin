@@ -19,6 +19,7 @@ import android.widget.TextView
 /** Launcher screen: how to enable the keyboard, scheme choice, a test field, licences. */
 class SettingsActivity : Activity() {
     private lateinit var status: TextView
+    private lateinit var syncStatus: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -100,6 +101,15 @@ class SettingsActivity : Activity() {
             setOnCheckedChangeListener { _, on -> Prefs.setShowTones(this@SettingsActivity, on) }
         })
 
+        heading("同步")
+        body("在多台裝置間同步學過的詞（端對端加密，可不使用）。")
+        syncStatus = TextView(this).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(p.muted)
+        }
+        col.addView(syncStatus)
+        button("同步設定") { startActivity(Intent(this, SyncActivity::class.java)) }
+
         heading("授權")
         body(
             "詞頻：國家教育研究院《通用詞頻表》CC BY\n" +
@@ -131,5 +141,17 @@ class SettingsActivity : Activity() {
         val p = Palette.of(this)
         status.text = if (enabled) "✓ 已啟用" else "尚未啟用 — 請依步驟 1 開啟"
         status.setTextColor(if (enabled) p.final else p.initial)
+        showSyncStatus()
+        Sync.quietSync(this) { showSyncStatus() }
+    }
+
+    private fun showSyncStatus() {
+        val last = Sync.lastSync(this)
+        syncStatus.text = when {
+            !Sync.signedIn(this) -> "未登入"
+            !Sync.ready(this) -> "已登入，還沒設定復原碼"
+            last == 0L -> "已登入，還沒同步過"
+            else -> "上次同步：" + java.text.SimpleDateFormat("yyyy/M/d HH:mm", java.util.Locale.TAIWAN).format(java.util.Date(last))
+        }
     }
 }

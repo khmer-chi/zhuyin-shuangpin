@@ -168,3 +168,70 @@ pub extern "system" fn Java_im_taiwan_zhuyin_Native_drillPress(_: JNIEnv, _: JCl
 pub extern "system" fn Java_im_taiwan_zhuyin_Native_drillExpected(_: JNIEnv, _: JClass) -> jint {
     with(|i| i.drill_expected() as jint).unwrap_or(0)
 }
+
+// ---- 同步 (crate::sync): blocking network calls, never on the main thread ----
+
+/// "ok\t<session token>" or "<error kind>\t<message>".
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_syncLogin(mut env: JNIEnv, _: JClass, base: JString, provider: JString, id_token: JString) -> jstring {
+    let (base, provider, id_token) = (rstr(&mut env, &base), rstr(&mut env, &provider), rstr(&mut env, &id_token));
+    let s = crate::sync::login(&base, &provider, &id_token);
+    jstr(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_syncNewCode(mut env: JNIEnv, _: JClass) -> jstring {
+    let s = crate::sync::new_code();
+    jstr(&mut env, &s)
+}
+
+/// The code in display form, or null if it is mistyped.
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_syncNormalizeCode(mut env: JNIEnv, _: JClass, text: JString) -> jstring {
+    let text = rstr(&mut env, &text);
+    match crate::sync::normalize_code(&text) {
+        Some(s) => jstr(&mut env, &s),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// "ok\t1" if the account already has synced data, "ok\t0" if not.
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_syncHasData(mut env: JNIEnv, _: JClass, base: JString, token: JString) -> jstring {
+    let (base, token) = (rstr(&mut env, &base), rstr(&mut env, &token));
+    let s = crate::sync::has_data(&base, &token);
+    jstr(&mut env, &s)
+}
+
+/// "ok\t<downloaded 0/1>\t<uploaded 0/1>". Syncs a copy of the user dictionary
+/// (the keyboard stays usable meanwhile), then merges the result into the live
+/// engine and saves user.json.
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_syncNow(mut env: JNIEnv, _: JClass, base: JString, token: JString, code: JString) -> jstring {
+    let (base, token, code) = (rstr(&mut env, &base), rstr(&mut env, &token), rstr(&mut env, &code));
+    let s = match with(|i| i.engine.user.clone()) {
+        None => "not_ready\t輸入法還沒載入".to_string(),
+        Some(local) => {
+            let (s, merged) = crate::sync::sync(&base, &token, &code, local);
+            if let Some(m) = merged {
+                with(|i| i.absorb(&m));
+            }
+            s
+        }
+    };
+    jstr(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_syncLogout(mut env: JNIEnv, _: JClass, base: JString, token: JString) -> jstring {
+    let (base, token) = (rstr(&mut env, &base), rstr(&mut env, &token));
+    let s = crate::sync::logout(&base, &token);
+    jstr(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_syncDeleteAccount(mut env: JNIEnv, _: JClass, base: JString, token: JString) -> jstring {
+    let (base, token) = (rstr(&mut env, &base), rstr(&mut env, &token));
+    let s = crate::sync::delete_account(&base, &token);
+    jstr(&mut env, &s)
+}

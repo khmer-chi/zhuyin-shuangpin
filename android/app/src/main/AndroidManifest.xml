@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- only for 同步 (opt-in): the learned words, encrypted on the device -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -23,6 +26,12 @@
             android:name=".PracticeActivity"
             android:exported="false"
             android:label="練習打字" />
+
+        <activity
+            android:name=".SyncActivity"
+            android:exported="false"
+            android:label="同步"
+            android:windowSoftInputMode="adjustResize" />
 
         <service
             android:name=".ZhuyinImeService"

@@ -237,6 +237,12 @@ impl Client {
         Err(Error::Server(409, "too many concurrent writes".into()))
     }
 
+    /// Whether the account already has a synced dictionary (so this is not the first
+    /// device, and the existing recovery code is needed).
+    pub fn has_data(&self) -> Result<bool, Error> {
+        self.send::<Remote>("GET", "/v1/dict", None).map(|r| r.blob.is_some())
+    }
+
     pub fn logout(&self) -> Result<(), Error> {
         self.send::<serde_json::Value>("POST", "/v1/logout", None).map(|_| ())
     }
@@ -287,10 +293,12 @@ mod tests {
         let mac = Client::new(&base, &Client::login_dev(&base, &who).unwrap());
         let k = |z: &str| vec![z.to_string()];
 
+        assert!(!phone.has_data().unwrap());
         let (mut p, mut m) = (UserDict::default(), UserDict::default());
         p.learn("課金", &k("ㄎㄜˋㄐㄧㄣ"));
         m.learn("美", &k("ㄇㄟˇ"));
         assert_eq!(phone.sync(&code, &mut p).unwrap(), Report { downloaded: false, uploaded: true });
+        assert!(mac.has_data().unwrap());
         assert_eq!(mac.sync(&code, &mut m).unwrap(), Report { downloaded: true, uploaded: true });
         assert_eq!(phone.sync(&code, &mut p).unwrap(), Report { downloaded: true, uploaded: false });
         assert_eq!(p.count("美", &k("ㄇㄟˇ")), 1);
