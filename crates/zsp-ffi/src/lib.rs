@@ -191,7 +191,7 @@ pub extern "C" fn zsp_is_scheme_key(key: u32) -> i32 {
 /// symbols are on the digits); Shift + digit then picks a candidate.
 #[no_mangle]
 pub extern "C" fn zsp_digit_keys() -> i32 {
-    with(|g| (g.tone_digits || g.engine.scheme.uses_key('1')) as i32).unwrap_or(0)
+    with(|g| (g.tone_digits || g.engine.scheme.types_symbol('1')) as i32).unwrap_or(0)
 }
 
 /// The typing-practice word in progress (練習打字), checked against the active scheme.

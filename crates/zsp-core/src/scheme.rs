@@ -378,6 +378,14 @@ impl Scheme {
         k != ' ' && (self.first_keys.contains(&k) || self.tone_keys.contains_key(&k) || self.decode.keys().any(|p| p.1 == k))
     }
 
+    /// True if `key` types a Zhuyin symbol (an initial or final), not just a tone. Decides
+    /// whether the digits are part of the keyboard (注音) or free to pick candidates: the
+    /// pinyin schemes use 1–5 only as tones.
+    pub fn types_symbol(&self, key: char) -> bool {
+        let k = key.to_ascii_lowercase();
+        self.first_keys.contains(&k) || self.decode.keys().any(|p| p.1 == k)
+    }
+
     pub fn is_tone_key(&self, key: char) -> bool {
         self.tone_keys.contains_key(&key)
     }
@@ -469,6 +477,14 @@ mod tests {
         assert!(matches!(s.parse("6"), Err(ParseError::StrayTone { .. })));
         // ㄅ + ㄨㄥ (c) is not a syllable
         assert!(matches!(s.parse("1c"), Err(ParseError::InvalidPair { .. })));
+    }
+
+    #[test]
+    fn digits_are_symbols_only_on_zhuyin_keyboards() {
+        for (id, digits) in [("ziranma", false), ("xiaohe", false), ("mspy", false), ("zhuyin", true), ("daqian", true)] {
+            let (s, _) = Scheme::compile(&crate::preset(id).unwrap());
+            assert_eq!(s.types_symbol('1'), digits, "{id}");
+        }
     }
 
     #[test]
