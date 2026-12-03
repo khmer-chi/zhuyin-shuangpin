@@ -9,8 +9,10 @@
     { "binding": "DB", "database_name": "zsp-sync", "database_id": "b2fd9dab-c3a2-46bc-bfc4-2eca5f7a0554", "migrations_dir": "migrations" }
   ],
   "vars": {
-    // 逗號分隔：Google OAuth 用戶端 ID（iOS、Android、桌面各一個）
-    "GOOGLE_CLIENT_IDS": "",
+    // 逗號分隔：Google OAuth 用戶端 ID（Cloud 專案 zhuyin-shuangpin）。依序是 iOS、網頁、桌面。
+    // Android 用 Credential Manager 登入時 ID token 的 aud 是「網頁」用戶端，所以不必列 Android 用戶端
+    // （它只用來綁定套件名稱＋簽署 SHA-1：999109964231-24d4eil3cue060ka05m2m5nesv74797u）。
+    "GOOGLE_CLIENT_IDS": "999109964231-id4hti1ojmtc654g5p80jf3mh833rp8e.apps.googleusercontent.com,999109964231-9r6b7gvanq9ib09sn7346bk5eb59fl3p.apps.googleusercontent.com,999109964231-pkcvrjshfv7kd35omphnbjpo89kvvl8k.apps.googleusercontent.com",
     // 逗號分隔：Sign in with Apple 的 bundle id／Services ID
     "APPLE_CLIENT_IDS": "im.taiwan.zhuyin"
   },

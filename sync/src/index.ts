@@ -173,10 +173,15 @@ async function verifyIdToken(provider: "google" | "apple", token: string, env: E
 
   const parts = token.split(".");
   if (parts.length !== 3) throw new HttpError(401, "bad token");
-  const header = JSON.parse(new TextDecoder().decode(unbase64(parts[0]))) as { alg: string; kid: string };
-  const claims = JSON.parse(new TextDecoder().decode(unbase64(parts[1]))) as {
-    iss: string; aud: string | string[]; exp: number; sub: string;
-  };
+  type Claims = { iss: string; aud: string | string[]; exp: number; sub: string };
+  let header: { alg: string; kid: string };
+  let claims: Claims;
+  try {
+    header = JSON.parse(new TextDecoder().decode(unbase64(parts[0])));
+    claims = JSON.parse(new TextDecoder().decode(unbase64(parts[1])));
+  } catch {
+    throw new HttpError(401, "bad token"); // not base64url JSON: garbage, not a server fault
+  }
   if (header.alg !== "RS256") throw new HttpError(401, "bad token");
 
   const keys = await fetchJwks(ISSUERS[provider].jwks);

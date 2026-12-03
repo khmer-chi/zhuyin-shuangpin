@@ -19,7 +19,11 @@ const a = await login();
 const b = await login(); // second device, same account
 
 assert.equal((await call("GET", "/v1/dict")).status, 401, "needs login");
-assert.equal((await call("POST", "/v1/login", { body: { provider: "google", id_token: "x.y.z" } })).status, 503, "google not configured");
+// Google client ids are configured: a garbage or forged token is refused, not a server error
+assert.equal((await call("POST", "/v1/login", { body: { provider: "google", id_token: "x.y.z" } })).status, 401, "garbage token");
+const fake = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
+const forged = `${fake({ alg: "RS256", kid: "nope" })}.${fake({ iss: "https://accounts.google.com", aud: "x", exp: 9e9, sub: "1" })}.AAAA`;
+assert.equal((await call("POST", "/v1/login", { body: { provider: "google", id_token: forged } })).status, 401, "unknown key");
 assert.deepEqual((await call("GET", "/v1/dict", { token: a })).body, { version: 0 });
 
 // first write, then the other device sees it
