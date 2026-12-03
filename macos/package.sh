@@ -130,6 +130,9 @@ if [ -n "$USER_NAME" ] && [ "$USER_NAME" != root ] && [ "$USER_NAME" != loginwin
     /bin/rm -rf "$HOME_DIR/Library/Input Methods/ZhuyinShuangpin.app"
   fi
   USER_ID=$(/usr/bin/id -u "$USER_NAME")
+  # the text input agent caches the list of input sources; restart it so the new bundle is seen
+  /bin/launchctl asuser "$USER_ID" /usr/bin/sudo -u "$USER_NAME" /usr/bin/killall TextInputMenuAgent 2>/dev/null || true
+  /bin/sleep 1
   /bin/launchctl asuser "$USER_ID" /usr/bin/sudo -u "$USER_NAME" "$APP/Contents/MacOS/ZhuyinShuangpin" --register || true
 fi
 exit 0

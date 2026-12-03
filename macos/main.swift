@@ -11,7 +11,14 @@ if CommandLine.arguments.dropFirst().first == "--register" {
     print(status == noErr ? "已登錄輸入法：\(url.path)" : "登錄失敗：\(status)")
     if status == noErr, let id = Bundle.main.bundleIdentifier {
         let filter = [kTISPropertyBundleID as String: id] as CFDictionary
-        let sources = TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource] ?? []
+        // the new source can take a moment to show up after registering
+        var sources: [TISInputSource] = []
+        for _ in 0..<20 {
+            sources = TISCreateInputSourceList(filter, true)?.takeRetainedValue() as? [TISInputSource] ?? []
+            if !sources.isEmpty { break }
+            usleep(250_000)
+        }
+        if sources.isEmpty { print("找不到輸入法來源；請登出再登入，或到系統設定 → 鍵盤 → 輸入方式加入") }
         for s in sources { TISEnableInputSource(s) }
     }
     exit(status == noErr ? 0 : 1)
