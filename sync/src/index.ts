@@ -9,6 +9,9 @@
 //   GET    /v1/dict     → {version, blob} (blob = base64), or {version: 0} if none yet
 //   PUT    /v1/dict     {version, blob} → {version}; 409 {version} if `version` is stale
 //   POST   /v1/logout
+//   POST   /v1/pair      {id}   → new device opens a pairing slot (10 minutes)
+//   PUT    /v1/pair/{id} {blob} → a device of the same account leaves the encrypted code; 403 other account, 404 expired
+//   GET    /v1/pair/{id}        → {blob} once (then the slot is gone), or {} while waiting
 //   DELETE /v1/account  → deletes the account, its sessions, its data and its subscription records
 //
 // The paid sync plan (in-app subscription; typing stays free), see purchase.ts:
@@ -89,15 +92,68 @@ async function route(req: Request, env: Env): Promise<Response> {
       await env.DB.batch([
         env.DB.prepare("DELETE FROM dicts WHERE account_id = ?").bind(account),
         env.DB.prepare("DELETE FROM subscriptions WHERE account_id = ?").bind(account),
+        env.DB.prepare("DELETE FROM pairings WHERE account_id = ?").bind(account),
         env.DB.prepare("DELETE FROM sessions WHERE account_id = ?").bind(account),
         env.DB.prepare("DELETE FROM accounts WHERE id = ?").bind(account),
       ]);
       return json({ ok: true });
     }
+    case "POST /v1/pair":
+      return pairOpen(await auth(req, env), req, env);
     case "GET /":
       return json({ service: "zhuyin-sync", ok: true });
   }
+  const pair = /^\/v1\/pair\/([0-9a-f]{32})$/.exec(pathname);
+  if (pair && req.method === "PUT") return pairSend(await auth(req, env), pair[1], req, env);
+  if (pair && req.method === "GET") return pairPoll(await auth(req, env), pair[1], env);
   throw new HttpError(404, "not found");
+}
+
+// ---- pairing: the recovery code, end-to-end encrypted, from one device to another ----
+
+const PAIR_TTL = 10 * 60 * 1000;
+const MAX_PAIR_BLOB = 256;
+
+async function pairOpen(account: string, req: Request, env: Env): Promise<Response> {
+  const body = (await req.json().catch(() => null)) as { id?: string } | null;
+  if (!body?.id || !/^[0-9a-f]{32}$/.test(body.id)) throw new HttpError(400, "id required");
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM pairings WHERE created < ?").bind(now - PAIR_TTL),
+    env.DB.prepare("INSERT OR IGNORE INTO pairings (id, account_id, created) VALUES (?, ?, ?)").bind(body.id, account, now),
+  ]);
+  return json({ ok: true });
+}
+
+async function pairSlot(id: string, env: Env) {
+  return env.DB.prepare("SELECT account_id, blob FROM pairings WHERE id = ? AND created >= ?")
+    .bind(id, Date.now() - PAIR_TTL)
+    .first<{ account_id: string; blob: ArrayBuffer | null }>();
+}
+
+async function pairSend(account: string, id: string, req: Request, env: Env): Promise<Response> {
+  const body = (await req.json().catch(() => null)) as { blob?: string } | null;
+  if (typeof body?.blob !== "string") throw new HttpError(400, "blob required");
+  let blob: Uint8Array;
+  try {
+    blob = unbase64(body.blob);
+  } catch {
+    throw new HttpError(400, "blob must be base64");
+  }
+  if (blob.length === 0 || blob.length > MAX_PAIR_BLOB) throw new HttpError(413, "blob too large");
+  const slot = await pairSlot(id, env);
+  if (!slot || slot.blob) throw new HttpError(404, "expired");
+  if (slot.account_id !== account) throw new HttpError(403, "other account");
+  await env.DB.prepare("UPDATE pairings SET blob = ? WHERE id = ? AND blob IS NULL").bind(blob, id).run();
+  return json({ ok: true });
+}
+
+async function pairPoll(account: string, id: string, env: Env): Promise<Response> {
+  const slot = await pairSlot(id, env);
+  if (!slot || slot.account_id !== account) throw new HttpError(404, "expired");
+  if (!slot.blob) return json({});
+  await env.DB.prepare("DELETE FROM pairings WHERE id = ?").bind(id).run();
+  return json({ blob: base64(new Uint8Array(slot.blob)) });
 }
 
 // ---- login ----

@@ -2,7 +2,8 @@
 //!
 //! Every network call blocks; Kotlin runs them off the main thread. Results are
 //! tab-separated: "ok" and the payload, or an error kind and a message for the user.
-//! Kinds: bad_code, wrong_key, not_logged_in, payment_required, network, server, not_ready.
+//! Kinds: bad_code, wrong_key, not_logged_in, payment_required, pair_expired, other_account,
+//! not_our_qr, network, server, not_ready.
 
 use zsp_core::UserDict;
 use zsp_sync::{Client, Entitlement, Error, RecoveryCode};
@@ -15,6 +16,8 @@ fn fail(e: &Error) -> String {
         Error::WrongKey => "wrong_key",
         Error::NotLoggedIn => "not_logged_in",
         Error::PaymentRequired => "payment_required",
+        Error::PairExpired => "pair_expired",
+        Error::OtherAccount => "other_account",
         Error::Network(_) => "network",
         Error::Server(..) => "server",
     };
@@ -39,6 +42,53 @@ pub fn new_code() -> String {
 /// A typed recovery code in its display form, or None if it is mistyped.
 pub fn normalize_code(text: &str) -> Option<String> {
     RecoveryCode::parse(text).ok().map(|c| c.to_display())
+}
+
+/// New device: a pairing request "<state>\t<qr text>"; keep the state in memory only.
+pub fn pair_new() -> String {
+    let r = zsp_sync::PairRequest::new();
+    format!("{}\t{}", r.to_state(), r.qr_text())
+}
+
+/// New device: open the slot on the server: "ok".
+pub fn pair_open(base: &str, token: &str, state: &str) -> String {
+    match zsp_sync::PairRequest::from_state(state) {
+        Some(r) => done(Client::new(base, token).pair_open(&r)),
+        None => fail(&Error::BadCode),
+    }
+}
+
+/// New device: "ok\t<code>" once sent, "ok\t" while waiting.
+pub fn pair_poll(base: &str, token: &str, state: &str) -> String {
+    match zsp_sync::PairRequest::from_state(state) {
+        Some(r) => Client::new(base, token)
+            .pair_poll(&r)
+            .map_or_else(|e| fail(&e), |c| format!("ok\t{}", c.map(|c| c.to_display()).unwrap_or_default())),
+        None => fail(&Error::BadCode),
+    }
+}
+
+/// A scanned QR code: another device's pairing request is answered with `code` ("ok\tsent");
+/// a recovery code is returned ("ok\tcode\t<code>"); anything else is "not_our_qr".
+pub fn scan(base: &str, token: &str, qr: &str, code: Option<&str>) -> String {
+    match zsp_sync::parse_qr(qr) {
+        Some(zsp_sync::Scanned::Code(c)) => format!("ok\tcode\t{}", c.to_display()),
+        Some(zsp_sync::Scanned::Pair { id, to }) => match code.map(RecoveryCode::parse) {
+            Some(Ok(c)) => Client::new(base, token).pair_send(&id, &to, &c).map_or_else(|e| fail(&e), |_| "ok\tsent".into()),
+            _ => "no_code\t這台裝置還沒有復原碼，請改掃另一台裝置上的 QR code".into(),
+        },
+        None => "not_our_qr\t這不是注音雙拼的 QR code".into(),
+    }
+}
+
+/// The QR text that carries the recovery code itself.
+pub fn code_qr_text(code: &str) -> Option<String> {
+    RecoveryCode::parse(code).ok().map(|c| c.qr_text())
+}
+
+/// QR modules: "<width>\t<'1'/'0' × width²>".
+pub fn qr_modules(text: &str) -> Option<String> {
+    zsp_sync::qr_modules(text).map(|(w, m)| format!("{w}\t{}", m.iter().map(|&d| if d { '1' } else { '0' }).collect::<String>()))
 }
 
 /// "ok\t1" if the account already has synced data (another device made the code).

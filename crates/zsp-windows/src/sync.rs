@@ -135,6 +135,8 @@ pub fn describe(e: &Error) -> String {
         Error::BadCode => "復原碼不正確，請檢查有沒有打錯。".into(),
         Error::Network(_) => "連不上同步伺服器，請檢查網路。".into(),
         Error::Server(402, _) | Error::PaymentRequired => "這個帳號需要訂閱同步方案才能同步（在手機 App 裡購買）。".into(),
+        Error::PairExpired => "QR code 已過期或已經用過，請重新產生一個。".into(),
+        Error::OtherAccount => "兩台裝置登入的不是同一個 Google 帳號。".into(),
         Error::Server(s, _) => format!("同步伺服器發生錯誤（{s}），請稍後再試。"),
     }
 }

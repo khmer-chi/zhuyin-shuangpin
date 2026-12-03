@@ -273,6 +273,25 @@ try {
   mock.close();
 }
 
+// ---- pairing: the new device opens a slot, a device of the same account fills it, read once ----
+{
+  const id = "0123456789abcdef0123456789abcdef".replace(/./g, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]);
+  const other = await fresh();
+  const pairWho = `pair-${run}`;
+  const a = await login(pairWho), b = await login(pairWho);
+  assert.equal((await call("PUT", `/v1/pair/${id}`, { token: b, body: { blob: "AQID" } })).status, 404, "no slot yet");
+  assert.equal((await call("POST", "/v1/pair", { token: a, body: { id: "nope" } })).status, 400);
+  assert.deepEqual((await call("POST", "/v1/pair", { token: a, body: { id } })).body, { ok: true });
+  assert.deepEqual((await call("GET", `/v1/pair/${id}`, { token: a })).body, {}, "waiting");
+  assert.equal((await call("GET", `/v1/pair/${id}`, { token: other })).status, 404, "other account can't read");
+  assert.equal((await call("PUT", `/v1/pair/${id}`, { token: other, body: { blob: "AQID" } })).status, 403, "other account");
+  assert.equal((await call("PUT", `/v1/pair/${id}`, { token: b, body: { blob: "x".repeat(400) } })).status, 413);
+  assert.deepEqual((await call("PUT", `/v1/pair/${id}`, { token: b, body: { blob: "AQID" } })).body, { ok: true });
+  assert.equal((await call("PUT", `/v1/pair/${id}`, { token: b, body: { blob: "BAUG" } })).status, 404, "only once");
+  assert.deepEqual((await call("GET", `/v1/pair/${id}`, { token: a })).body, { blob: "AQID" });
+  assert.equal((await call("GET", `/v1/pair/${id}`, { token: a })).status, 404, "read once");
+}
+
 // the dev grant exists only with DEV_LOGIN (the production check is that it 404s without it)
 assert.equal((await call("POST", "/v1/purchase/dev", { token: await fresh() })).status, 200);
 

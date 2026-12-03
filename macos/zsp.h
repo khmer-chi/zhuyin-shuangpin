@@ -47,6 +47,9 @@ int32_t zsp_merge_user_file(const char *path); // merge another user.json in and
 #define ZSP_SYNC_CANCELLED   (-8)  // sign-in cancelled
 #define ZSP_SYNC_NO_CLIENT_SECRET (-9) // this build has no Google desktop client secret
 #define ZSP_SYNC_TIMED_OUT   (-10) // sign-in: the browser never came back
+#define ZSP_SYNC_PAIR_EXPIRED (-11) // pairing: the QR code expired (10 minutes) or was already used
+#define ZSP_SYNC_OTHER_ACCOUNT (-12) // pairing: the two devices are signed in to different accounts
+#define ZSP_SYNC_NOT_OUR_QR  (-13) // pairing: the scanned QR code isn't one of ours
 // The account's sync plan as JSON {"subscribed","expires" (ms|null),"platform","product_id","required"},
 // or NULL with *status < 0. Free with zsp_string_free.
 char *zsp_sync_me(const char *base_url, const char *token, int32_t *status);
@@ -65,4 +68,18 @@ int32_t zsp_sync_has_data(const char *base_url, const char *token);        // 1 
 // Returns Google's ID token for zsp_sync_login, or NULL with *status < 0.
 char *zsp_sync_google_sign_in(int32_t *status);
 void zsp_sync_cancel_sign_in(void);
+
+// Moving the recovery code by QR code. New device: state = zsp_pair_new(); zsp_sync_pair_open;
+// show zsp_pair_qr_text(state); poll zsp_sync_pair_poll every ~2 s (NULL + status 0 = waiting).
+// Device with the code: scan; zsp_qr_kind 1 → zsp_sync_pair_send, 2 → zsp_qr_code.
+// Computers show zsp_code_qr_text(code) for a phone to scan. Strings: free with zsp_string_free.
+char *zsp_pair_new(void);
+char *zsp_pair_qr_text(const char *state);
+int32_t zsp_sync_pair_open(const char *base_url, const char *token, const char *state);
+char *zsp_sync_pair_poll(const char *base_url, const char *token, const char *state, int32_t *status);
+int32_t zsp_qr_kind(const char *text);           // 1 pairing request, 2 recovery code, 0 neither
+char *zsp_qr_code(const char *text);             // the code in a code QR, or NULL
+int32_t zsp_sync_pair_send(const char *base_url, const char *token, const char *qr_text, const char *code);
+char *zsp_code_qr_text(const char *code);
+char *zsp_qr_modules(const char *text, int32_t *width); // width*width chars of '1' dark / '0' light
 void zsp_string_free(char *p);

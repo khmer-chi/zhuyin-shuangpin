@@ -259,3 +259,59 @@ pub extern "system" fn Java_im_taiwan_zhuyin_Native_syncDeleteAccount(mut env: J
     let s = crate::sync::delete_account(&base, &token);
     jstr(&mut env, &s)
 }
+
+// ---- moving the recovery code by QR code ----
+
+fn opt(env: &mut JNIEnv, s: Option<String>) -> jstring {
+    match s {
+        Some(s) => jstr(env, &s),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// "<state>\t<qr text>": a new device's pairing request.
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_pairNew(mut env: JNIEnv, _: JClass) -> jstring {
+    let s = crate::sync::pair_new();
+    jstr(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_syncPairOpen(mut env: JNIEnv, _: JClass, base: JString, token: JString, state: JString) -> jstring {
+    let (base, token, state) = (rstr(&mut env, &base), rstr(&mut env, &token), rstr(&mut env, &state));
+    let s = crate::sync::pair_open(&base, &token, &state);
+    jstr(&mut env, &s)
+}
+
+/// "ok\t<code>" once the other device sent it, "ok\t" while waiting.
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_syncPairPoll(mut env: JNIEnv, _: JClass, base: JString, token: JString, state: JString) -> jstring {
+    let (base, token, state) = (rstr(&mut env, &base), rstr(&mut env, &token), rstr(&mut env, &state));
+    let s = crate::sync::pair_poll(&base, &token, &state);
+    jstr(&mut env, &s)
+}
+
+/// A scanned QR code; `code` is this device's recovery code or null. "ok\tsent",
+/// "ok\tcode\t<code>", or an error kind and message.
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_syncScan(mut env: JNIEnv, _: JClass, base: JString, token: JString, qr: JString, code: JString) -> jstring {
+    let (base, token, qr) = (rstr(&mut env, &base), rstr(&mut env, &token), rstr(&mut env, &qr));
+    let code = if code.is_null() { None } else { Some(rstr(&mut env, &code)) };
+    let s = crate::sync::scan(&base, &token, &qr, code.as_deref());
+    jstr(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_codeQrText(mut env: JNIEnv, _: JClass, code: JString) -> jstring {
+    let code = rstr(&mut env, &code);
+    let s = crate::sync::code_qr_text(&code);
+    opt(&mut env, s)
+}
+
+/// "<width>\t<'1'/'0' × width²>" or null.
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_qrModules(mut env: JNIEnv, _: JClass, text: JString) -> jstring {
+    let text = rstr(&mut env, &text);
+    let s = crate::sync::qr_modules(&text);
+    opt(&mut env, s)
+}

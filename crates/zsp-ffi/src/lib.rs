@@ -488,8 +488,14 @@ fn sync_status(e: &zsp_sync::Error) -> i32 {
         Server(402, _) => SYNC_PAYMENT_REQUIRED,
         Server(..) => -6,
         PaymentRequired => -7,
+        PairExpired => SYNC_PAIR_EXPIRED,
+        OtherAccount => SYNC_OTHER_ACCOUNT,
     }
 }
+
+const SYNC_PAIR_EXPIRED: i32 = -11;
+const SYNC_OTHER_ACCOUNT: i32 = -12;
+const SYNC_NOT_OUR_QR: i32 = -13;
 
 /// 402 from the server: the account needs a subscription.
 const SYNC_PAYMENT_REQUIRED: i32 = -7;
@@ -592,6 +598,121 @@ pub unsafe extern "C" fn zsp_sync_report_apple(
         _ => None,
     };
     entitlement_out(r, status)
+}
+
+// ---- moving the recovery code by QR code (zsp_sync::pair) ----
+
+/// New device: a pairing request, as an opaque state string to hand back to the calls
+/// below (keep it in memory only; free with `zsp_string_free`).
+#[no_mangle]
+pub extern "C" fn zsp_pair_new() -> *mut c_char {
+    out(zsp_sync::PairRequest::new().to_state())
+}
+
+/// The text of the QR code to show for a pairing state, or NULL if `state` is invalid.
+///
+/// # Safety
+/// `state` must be a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_pair_qr_text(state: *const c_char) -> *mut c_char {
+    arg(state).and_then(zsp_sync::PairRequest::from_state).map_or(std::ptr::null_mut(), |r| out(r.qr_text()))
+}
+
+/// New device: open the pairing slot on the server (before showing the QR code). 0 or < 0.
+///
+/// # Safety
+/// The strings must be valid NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_sync_pair_open(base_url: *const c_char, token: *const c_char, state: *const c_char) -> i32 {
+    let (Some(b), Some(t), Some(r)) = (arg(base_url), arg(token), arg(state).and_then(zsp_sync::PairRequest::from_state)) else {
+        return SYNC_BAD_ARGS;
+    };
+    zsp_sync::Client::new(b, t).pair_open(&r).map_or_else(|e| sync_status(&e), |_| 0)
+}
+
+/// New device: the recovery code once the other device has sent it ("XXXX-…", free with
+/// `zsp_string_free`); NULL with `*status` 0 while still waiting, or < 0 (-11: the slot
+/// expired after 10 minutes: start over with a new state).
+///
+/// # Safety
+/// The strings must be valid NUL-terminated UTF-8; `status` NULL or a valid pointer.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_sync_pair_poll(base_url: *const c_char, token: *const c_char, state: *const c_char, status: *mut i32) -> *mut c_char {
+    let (code, text) = match (arg(base_url), arg(token), arg(state).and_then(zsp_sync::PairRequest::from_state)) {
+        (Some(b), Some(t), Some(r)) => match zsp_sync::Client::new(b, t).pair_poll(&r) {
+            Ok(Some(c)) => (0, out(c.to_display())),
+            Ok(None) => (0, std::ptr::null_mut()),
+            Err(e) => (sync_status(&e), std::ptr::null_mut()),
+        },
+        _ => (SYNC_BAD_ARGS, std::ptr::null_mut()),
+    };
+    if !status.is_null() {
+        *status = code;
+    }
+    text
+}
+
+/// What a scanned QR code is: 1 another device's pairing request (answer it with
+/// `zsp_sync_pair_send`), 2 a recovery code (read it with `zsp_qr_code`), 0 neither.
+///
+/// # Safety
+/// `text` must be a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_qr_kind(text: *const c_char) -> i32 {
+    match arg(text).and_then(zsp_sync::parse_qr) {
+        Some(zsp_sync::Scanned::Pair { .. }) => 1,
+        Some(zsp_sync::Scanned::Code(_)) => 2,
+        None => 0,
+    }
+}
+
+/// The recovery code in a scanned code QR ("XXXX-…", free with `zsp_string_free`), or NULL.
+///
+/// # Safety
+/// `text` must be a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_qr_code(text: *const c_char) -> *mut c_char {
+    match arg(text).and_then(zsp_sync::parse_qr) {
+        Some(zsp_sync::Scanned::Code(c)) => out(c.to_display()),
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// Answer a scanned pairing QR code with this device's recovery code. 0, or < 0
+/// (-11 expired or already used, -12 the other device is signed in to another account,
+/// -13 not a pairing QR code, -4 bad recovery code).
+///
+/// # Safety
+/// The strings must be valid NUL-terminated UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_sync_pair_send(base_url: *const c_char, token: *const c_char, qr_text: *const c_char, code: *const c_char) -> i32 {
+    let (Some(b), Some(t), Some(q), Some(c)) = (arg(base_url), arg(token), arg(qr_text), arg(code)) else { return SYNC_BAD_ARGS };
+    let Some(zsp_sync::Scanned::Pair { id, to }) = zsp_sync::parse_qr(q) else { return SYNC_NOT_OUR_QR };
+    let Ok(code) = zsp_sync::RecoveryCode::parse(c) else { return -4 };
+    zsp_sync::Client::new(b, t).pair_send(&id, &to, &code).map_or_else(|e| sync_status(&e), |_| 0)
+}
+
+/// The QR text that carries a recovery code itself (for a computer to show a phone), or NULL.
+///
+/// # Safety
+/// `code` must be a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_code_qr_text(code: *const c_char) -> *mut c_char {
+    arg(code).and_then(|c| zsp_sync::RecoveryCode::parse(c).ok()).map_or(std::ptr::null_mut(), |c| out(c.qr_text()))
+}
+
+/// QR code modules for `text`: `*width` × `*width` characters, row by row, '1' dark and
+/// '0' light (free with `zsp_string_free`); leave a light margin of 4 modules around it.
+///
+/// # Safety
+/// `text` must be a valid NUL-terminated UTF-8 string; `width` a valid pointer.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_qr_modules(text: *const c_char, width: *mut i32) -> *mut c_char {
+    let Some((w, m)) = arg(text).and_then(zsp_sync::qr_modules) else { return std::ptr::null_mut() };
+    if !width.is_null() {
+        *width = w as i32;
+    }
+    out(m.iter().map(|&d| if d { '1' } else { '0' }).collect::<String>())
 }
 
 /// Non-null C string as &str.

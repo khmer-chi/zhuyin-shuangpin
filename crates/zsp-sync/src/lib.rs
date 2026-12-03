@@ -20,6 +20,8 @@ use zsp_core::UserDict;
 
 #[cfg(feature = "desktop-oauth")]
 pub mod oauth;
+pub mod pair;
+pub use pair::{parse_qr, qr_modules, PairRequest, Scanned};
 
 const CODE_BYTES: usize = 20;
 /// Crockford base32: no I, L, O, U.
@@ -37,6 +39,10 @@ pub enum Error {
     NotLoggedIn,
     /// 402: syncing needs the paid sync plan (the server has REQUIRE_SUBSCRIPTION on)
     PaymentRequired,
+    /// pairing: the other device's QR code expired (10 minutes) or was already used
+    PairExpired,
+    /// pairing: the two devices are signed in to different accounts
+    OtherAccount,
     Network(String),
     Server(u16, String),
 }
@@ -48,6 +54,8 @@ impl std::fmt::Display for Error {
             Error::WrongKey => write!(f, "雲端資料是用另一組復原碼加密的"),
             Error::NotLoggedIn => write!(f, "請重新登入"),
             Error::PaymentRequired => write!(f, "同步需要訂閱同步方案"),
+            Error::PairExpired => write!(f, "這個 QR code 已過期，請在另一台裝置重新開啟"),
+            Error::OtherAccount => write!(f, "兩台裝置登入的不是同一個帳號"),
             Error::Network(e) => write!(f, "連不上同步伺服器：{e}"),
             Error::Server(s, e) => write!(f, "同步伺服器錯誤 {s}：{e}"),
         }
