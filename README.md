@@ -81,7 +81,7 @@ python3 -I tools/eval_errors.py data/generated/dict.tsv eval.out              # 
 
 換鍵位：點選單列的 ㄓ 圖示 →「鍵位方案」，可選自然碼、小鶴、微軟雙拼、大千式、注音（大千），立即生效，選擇記在同一資料夾的 `settings.json`。要用自己的鍵位，把方案檔存成 `scheme.json` 放進資料夾（選單「打開資料夾」），選單就會多出「自訂」。
 
-## 加密同步（伺服器已上線，App 端開發中）
+## 加密同步（伺服器已上線；iPhone、Android 已接上）
 
 學過的詞可以在多台裝置間同步，伺服器只看得到加密過的資料。
 
@@ -107,4 +107,4 @@ npx wrangler d1 migrations apply zsp-sync --remote   # 有新的 migrations 才�
 npx wrangler deploy
 ```
 
-Google 登入已設定（Cloud 專案 `zhuyin-shuangpin`，同意畫面目前是「測試」模式，只有加進測試使用者的帳號能登入）。還沒做：接上各平台的登入畫面和訂閱檢查。
+Google 登入已設定（Cloud 專案 `zhuyin-shuangpin`，同意畫面目前是「測試」模式，只有加進測試使用者的帳號能登入）。iPhone（關於 → 同步學過的詞；Apple／Google 登入）和 Android（設定 → 同步設定；Google 登入，Credential Manager）已接上；Android 正式版要把 release 簽章的 SHA-1 加進 OAuth 用戶端。還沒做：Mac／Windows 的登入畫面、訂閱檢查。
