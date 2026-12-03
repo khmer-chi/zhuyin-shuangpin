@@ -110,7 +110,23 @@ while IFS= read -r f; do
   [ "$f" = "$MAIN_EXE" ] && continue
   if file -b "$f" | grep -q Mach-O; then "${SIGN[@]}" "$f"; fi
 done < <(find "$STAGED/Contents" -type f | awk '{ print gsub("/", "/"), $0 }' | sort -rn | cut -d' ' -f2-)
-"${SIGN[@]}" "$STAGED"
+# Developer ID: embed the provisioning profile that allows the iCloud Keychain access group
+# (the recovery code shared with the iPhone app). Without it the app works, minus that.
+ENT=()
+PROFILE_FILE=macos/ZhuyinShuangpin.provisionprofile
+if [ $DEV = 0 ] && [ -f "$PROFILE_FILE" ]; then
+  PROFILE_END=$(security cms -D -i "$PROFILE_FILE" | plutil -extract ExpirationDate raw -o - - 2>/dev/null || echo "")
+  if [ -n "$PROFILE_END" ] && [[ "$PROFILE_END" > "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ]]; then
+    cp "$PROFILE_FILE" "$STAGED/Contents/embedded.provisionprofile"
+    ENT=(--entitlements macos/ZhuyinShuangpin.entitlements)
+    echo "描述檔：${PROFILE_FILE}（到 ${PROFILE_END}）"
+  else
+    echo "⚠ ${PROFILE_FILE} 已過期或讀不到，這次不含 iCloud 鑰匙圈共用復原碼。"
+  fi
+elif [ $DEV = 0 ]; then
+  echo "⚠ 找不到 ${PROFILE_FILE}，這次不含 iCloud 鑰匙圈共用復原碼。"
+fi
+"${SIGN[@]}" ${ENT[@]+"${ENT[@]}"} "$STAGED"
 codesign --verify --strict --deep --verbose=2 "$STAGED"
 codesign -d --verbose=2 "$STAGED" 2>&1 | grep -E '^(Authority|TeamIdentifier|Timestamp|CodeDirectory)' || true
 
