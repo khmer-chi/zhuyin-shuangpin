@@ -32,8 +32,12 @@ picks the key scheme (自然碼 / 小鶴 / 微軟雙拼 / 大千式注音雙拼)
 ## Sync (optional)
 
 同步… opens a small window (its own process: `rundll32 zhuyin_shuangpin.dll,SyncWindow`).
-Sign in with Google in your default browser, then either write down the new
-recovery code (first device) or type the one from your other device. After
+Sign in with Google in your default browser. On the first device the recovery
+code is made and saved quietly (查看復原碼 shows it). On another device the
+window shows a QR code: scan it with a phone that already syncs (注音雙拼 →
+同步 → 掃描 QR code) and the code arrives end-to-end encrypted; typing it
+(改為手動輸入復原碼) is the fallback, e.g. when the other device is a PC.
+加入新裝置 shows the code as a QR code for a new phone to scan. After
 that the input method syncs quietly at most every 10 minutes while you type;
 the window also has 立即同步, 登出 and 刪除帳號. Learned words are encrypted
 on the PC before upload. Only Google sign-in is offered on Windows: an
@@ -41,8 +45,8 @@ account made with Sign in with Apple on an iPhone is a different account.
 
 The build needs the Google desktop client secret (see the main README:
 `secrets/google-desktop-client-secret` or `ZSP_GOOGLE_DESKTOP_SECRET`).
-`rundll32 <path>\zhuyin_shuangpin.dll,SyncWindow demo:new` (or `signin`,
-`enter`, `ready`) shows the window with fake data, nothing stored or sent.
+`rundll32 <path>\zhuyin_shuangpin.dll,SyncWindow demo:join` (or `signin`,
+`enter`, `ready`, `pair`) shows the window with fake data, nothing stored or sent.
 
 ## Files
 
