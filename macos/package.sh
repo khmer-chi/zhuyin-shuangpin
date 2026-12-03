@@ -44,6 +44,11 @@ for f in dict.bin lm.bin; do
 或用 ZSP_DATA_DIR=<資料夾> 指定 dict.bin、lm.bin 所在位置。"
 done
 
+if [ $DEV = 0 ] && [ -z "${ZSP_GOOGLE_DESKTOP_SECRET:-}" ] && [ ! -s secrets/google-desktop-client-secret ]; then
+  die "找不到 Google 電腦版用戶端密鑰（secrets/google-desktop-client-secret 或 ZSP_GOOGLE_DESKTOP_SECRET），
+沒有它「同步…」無法用 Google 登入。在 git worktree 裡打包時，從主目錄複製 secrets/ 過來或設定環境變數。"
+fi
+
 if [ $DEV = 0 ]; then
   APP_ID=${ZSP_APP_IDENTITY:-$(security find-identity -v -p codesigning | grep -o "\"Developer ID Application: [^\"]*($TEAM)\"" | head -1 | tr -d '"' || true)}
   INST_ID=${ZSP_INSTALLER_IDENTITY:-$(security find-identity -v | grep -o "\"Developer ID Installer: [^\"]*($TEAM)\"" | head -1 | tr -d '"' || true)}
