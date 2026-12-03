@@ -11,8 +11,8 @@ LIB=target/aarch64-apple-darwin/release
 APP=target/macos/ZhuyinShuangpin.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/zh_TW.lproj" "$APP/Contents/Resources/en.lproj"
-swiftc -O -target "arm64-apple-macos$MIN_MACOS" -import-objc-header macos/zsp.h macos/main.swift macos/InputController.swift \
-  -L"$LIB" -lzsp_ffi -framework Cocoa -framework Carbon -framework InputMethodKit \
+swiftc -O -target "arm64-apple-macos$MIN_MACOS" -import-objc-header macos/zsp.h macos/main.swift macos/InputController.swift macos/SyncWindow.swift \
+  -L"$LIB" -lzsp_ffi -framework Cocoa -framework Carbon -framework InputMethodKit -framework Security \
   -o "$APP/Contents/MacOS/ZhuyinShuangpin"
 cp macos/Info.plist "$APP/Contents/"
 for l in zh_TW en; do

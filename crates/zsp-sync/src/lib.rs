@@ -18,6 +18,9 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use zsp_core::UserDict;
 
+#[cfg(feature = "desktop-oauth")]
+pub mod oauth;
+
 const CODE_BYTES: usize = 20;
 /// Crockford base32: no I, L, O, U.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";

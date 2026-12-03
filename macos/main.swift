@@ -17,6 +17,30 @@ if CommandLine.arguments.dropFirst().first == "--register" {
     exit(status == noErr ? 0 : 1)
 }
 
+// `ZhuyinShuangpin --sync-window signin|progress|new|enter|ready [--snapshot out.png]`: show the
+// 同步 window in a fake state (nothing is stored or sent), for checking the layout. With
+// --snapshot, render it to a PNG and exit.
+if let i = CommandLine.arguments.firstIndex(of: "--sync-window") {
+    let args = CommandLine.arguments
+    let state = i + 1 < args.count ? args[i + 1] : "signin"
+    let app = NSApplication.shared
+    _ = zsp_init(NSTemporaryDirectory() + "zsp-sync-demo")
+    SyncController.shared.startDemo(state)
+    SyncController.shared.showWindow()
+    // the window's frame view: title bar and background included
+    if let j = args.firstIndex(of: "--snapshot"), j + 1 < args.count,
+       let view = NSApp.windows.first(where: \.isVisible)?.contentView?.superview {
+        view.layoutSubtreeIfNeeded()
+        if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[j + 1]))
+        }
+        exit(0)
+    }
+    app.run()
+    exit(0)
+}
+
 // User files (user.json, scheme.json, settings.json) live in
 // ~/Library/Application Support/ZhuyinShuangpin. The read-only dictionary and language model
 // (dict.bin, lm.bin) ship inside the bundle's Resources in the .pkg build; a development
