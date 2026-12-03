@@ -2,6 +2,7 @@
 # App Store screenshots (6.9", 1320×2868) for the iPhone app → fastlane/screenshots/zh-Hant/
 #
 #   ios/scripts/appstore-screenshots.sh [simulator-udid]   (default: an "iPhone 17 Pro Max")
+#   PREFIX=ipad- ios/scripts/appstore-screenshots.sh <iPad Pro 13-inch udid>   (13" iPad, 2064×2752)
 #
 # Builds the Debug app (the screenshot launch arguments are DEBUG-only), sets the simulator to
 # zh-Hant-TW with a clean 9:41 status bar, then:
@@ -40,7 +41,7 @@ shot() { # shot <name> <launch args…>
   xcrun simctl terminate "$U" im.taiwan.zhuyin 2>/dev/null || true
   xcrun simctl launch "$U" im.taiwan.zhuyin "$@" >/dev/null
   sleep 5
-  xcrun simctl io "$U" screenshot "$OUT/$name.png" >/dev/null 2>&1
+  xcrun simctl io "$U" screenshot "$OUT/${PREFIX:-}$name.png" >/dev/null 2>&1
 }
 shot 01-keyboard -tab preview -demo "jntmtmqihfhk womfqvgsyrsjbu"
 shot 03-schemes -tab scheme
@@ -121,11 +122,11 @@ final class PracticeShot: XCTestCase {
         tap(wrong)
         let png = XCUIScreen.main.screenshot().pngRepresentation
         let dir = ProcessInfo.processInfo.environment["SHOT_DIR"] ?? NSTemporaryDirectory()
-        try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("02-practice.png"))
+        try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent((ProcessInfo.processInfo.environment["SHOT_PREFIX"] ?? "") + "02-practice.png"))
     }
 }
 EOF
 (cd "$P" && xcodegen generate -q)
-TEST_RUNNER_SHOT_DIR=$OUT xcodebuild -quiet test -project "$P/Shots.xcodeproj" -scheme Shots \
+TEST_RUNNER_SHOT_DIR=$OUT TEST_RUNNER_SHOT_PREFIX=${PREFIX:-} xcodebuild -quiet test -project "$P/Shots.xcodeproj" -scheme Shots \
   -destination "id=$U" -derivedDataPath "$TMP/DD2"
 ls -l "$OUT"
