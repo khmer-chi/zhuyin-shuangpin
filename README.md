@@ -93,4 +93,4 @@ npx wrangler d1 migrations apply zsp-sync --remote   # 有新的 migrations 才�
 npx wrangler deploy
 ```
 
-Google 登入已設定（Cloud 專案 `zhuyin-shuangpin`，同意畫面目前是「測試」模式，只有加進測試使用者的帳號能登入）。還沒做：在 Apple 開發者帳號為 `im.taiwan.zhuyin` 開啟 Sign in with Apple，再接上各平台的登入畫面和訂閱檢查。
+Google 登入已設定（Cloud 專案 `zhuyin-shuangpin`，同意畫面目前是「測試」模式，只有加進測試使用者的帳號能登入）。還沒做：接上各平台的登入畫面和訂閱檢查。
