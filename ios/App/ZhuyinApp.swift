@@ -6,7 +6,10 @@ import UIKit
 struct ZhuyinApp: App {
     @Environment(\.scenePhase) private var phase
 
-    init() { ZspEngine.start() }
+    init() {
+        ZspEngine.start()
+        Store.shared.start() // renewals, refunds, purchases from other devices → the sync server
+    }
 
     var body: some Scene {
         WindowGroup { RootView() }

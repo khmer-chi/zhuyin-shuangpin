@@ -1,0 +1,103 @@
+{
+  "identifier" : "6C1F2B7E-6E0C-4E8B-9C55-2A1D7B9F0C11",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+
+  ],
+  "settings" : {
+    "_developerTeamID" : "2JNWA862PG",
+    "_failTransactionsEnabled" : false,
+    "_locale" : "zh_TW",
+    "_storefront" : "TWN",
+    "_storeKitErrors" : [
+
+    ]
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "21500001",
+      "localizations" : [
+        {
+          "description" : "",
+          "displayName" : "同步方案",
+          "locale" : "zh_TW"
+        }
+      ],
+      "name" : "同步方案",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "590",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "6750000001",
+          "introductoryOffer" : {
+            "internalID" : "6750000011",
+            "numberOfPeriods" : 1,
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P2W"
+          },
+          "localizations" : [
+            {
+              "description" : "在多台裝置間同步學過的詞，端對端加密。",
+              "displayName" : "同步方案（年繳）",
+              "locale" : "zh_TW"
+            }
+          ],
+          "productID" : "im.taiwan.zhuyin.sync.yearly",
+          "recurringSubscriptionPeriod" : "P1Y",
+          "referenceName" : "Sync yearly",
+          "subscriptionGroupID" : "21500001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        },
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "60",
+          "familyShareable" : false,
+          "groupNumber" : 2,
+          "internalID" : "6750000002",
+          "introductoryOffer" : {
+            "internalID" : "6750000012",
+            "numberOfPeriods" : 1,
+            "paymentMode" : "free",
+            "subscriptionPeriod" : "P1W"
+          },
+          "localizations" : [
+            {
+              "description" : "在多台裝置間同步學過的詞，端對端加密。",
+              "displayName" : "同步方案（月繳）",
+              "locale" : "zh_TW"
+            }
+          ],
+          "productID" : "im.taiwan.zhuyin.sync.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Sync monthly",
+          "subscriptionGroupID" : "21500001",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 4,
+    "minor" : 0
+  }
+}
