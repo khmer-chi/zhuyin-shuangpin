@@ -24,9 +24,23 @@ if CommandLine.arguments.dropFirst().first == "--register" {
     exit(status == noErr ? 0 : 1)
 }
 
-// `ZhuyinShuangpin --sync-window signin|progress|new|enter|ready [--snapshot out.png]`: show the
-// 同步 window in a fake state (nothing is stored or sent), for checking the layout. With
-// --snapshot, render it to a PNG and exit.
+// `ZhuyinShuangpin --icloud-keychain-check`: whether this build can reach the recovery code
+// shared through iCloud Keychain (only the Developer ID build with its provisioning profile can).
+if CommandLine.arguments.dropFirst().first == "--icloud-keychain-check" {
+    let (code, status) = SharedCode.read()
+    switch status {
+    case errSecSuccess where code != nil: print("iCloud 鑰匙圈：可用，已存有復原碼")
+    case errSecItemNotFound: print("iCloud 鑰匙圈：可用，還沒有復原碼")
+    case errSecMissingEntitlement: print("iCloud 鑰匙圈：這個版本沒有 keychain-access-groups 權限（\(status)）")
+    default: print("iCloud 鑰匙圈：無法讀取（\(status)）")
+    }
+    exit(status == errSecSuccess || status == errSecItemNotFound ? 0 : 1)
+}
+
+// `ZhuyinShuangpin --sync-window <state> [--snapshot out.png]`: show the 同步 window in a fake
+// state (nothing is stored or sent), for checking the layout. States: signin, progress,
+// joining, pair, pair-wait, enter, new, joined, ready, showcode, showqr. With --snapshot,
+// render it to a PNG and exit.
 if let i = CommandLine.arguments.firstIndex(of: "--sync-window") {
     let args = CommandLine.arguments
     let state = i + 1 < args.count ? args[i + 1] : "signin"
