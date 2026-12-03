@@ -5,7 +5,10 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.graphics.Bitmap
 import android.graphics.Typeface
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.PersistableBundle
@@ -16,6 +19,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -30,13 +34,18 @@ import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.mlkit.common.MlKitException
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * 同步: sign in with Google, set up the recovery code (make one on the first device,
- * type it on the others), sync now, sign out, delete the account.
+ * 同步: sign in with Google, set up the recovery code (made quietly on the first device,
+ * moved to the others by QR code, or typed), sync now, add a new device, sign out, delete
+ * the account.
  */
 class SyncActivity : Activity() {
     private lateinit var p: Palette
@@ -46,12 +55,12 @@ class SyncActivity : Activity() {
     private var busy = false
     private var status = ""
     private var statusIsError = false
-    /** a code made for the first device, shown until the user confirms they kept it */
-    private var newCode: String? = null
     /** whether the account already has synced data (null: not checked yet) */
     private var remoteHasData: Boolean? = null
-    /** the user chose to type an existing code instead of making one */
+    /** a new device: the user chose to type the code instead of using a QR code */
     private var typeCode = false
+    /** a step queued from render() to run once the screen is drawn */
+    private var queued = false
     private var showCode = false
     /** the account's sync plan from the server (null: not asked yet) */
     private var plan: Sync.Plan? = null
@@ -66,7 +75,6 @@ class SyncActivity : Activity() {
         billing = Billing(this, changed = { if (!isDestroyed) render() }) { r -> purchaseReported(r) }
         if (Sync.signedIn(this)) billing.restore(quiet = true) // report purchases the server hasn't confirmed
         savedInstanceState?.let {
-            newCode = it.getString("new_code")
             typeCode = it.getBoolean("type_code")
             if (it.containsKey("has_data")) remoteHasData = it.getBoolean("has_data")
         }
@@ -89,14 +97,26 @@ class SyncActivity : Activity() {
         render()
     }
 
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        if (onJoinScreen) startPairing()
+    }
+
+    override fun onPause() {
+        resumed = false
+        stopPairing() // the scanner is another activity: this pauses while it is open
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        stopPairing()
         billing.end()
         super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        newCode?.let { outState.putString("new_code", it) }
         outState.putBoolean("type_code", typeCode)
         remoteHasData?.let { outState.putBoolean("has_data", it) }
     }
@@ -124,6 +144,49 @@ class SyncActivity : Activity() {
         setOnClickListener { onClick() }
     })
 
+    /** The main action of a screen: taller, larger text. */
+    private fun bigButton(s: String, onClick: () -> Unit) = col.addView(Button(this).apply {
+        text = s
+        isAllCaps = false
+        isEnabled = !busy
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        minHeight = (64 * dp).toInt()
+        setOnClickListener { onClick() }
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { topMargin = (8 * dp).toInt(); bottomMargin = (4 * dp).toInt() }
+    })
+
+    /** Black on white with a 4-module quiet zone, scaled by whole pixels so it stays crisp. */
+    private fun qrBitmap(text: String): Bitmap? {
+        val parts = Native.qrModules(text)?.split('\t') ?: return null
+        val w = parts[0].toIntOrNull() ?: return null
+        val m = parts.getOrNull(1) ?: return null
+        if (w <= 0 || m.length != w * w) return null
+        val quiet = 4
+        val n = w + 2 * quiet
+        val scale = ((240 * dp) / n).toInt().coerceAtLeast(2)
+        val size = n * scale
+        val px = IntArray(size * size) { -1 } // white
+        for (y in 0 until w) for (x in 0 until w) {
+            if (m[y * w + x] != '1') continue
+            for (dy in 0 until scale) {
+                val row = ((y + quiet) * scale + dy) * size + (x + quiet) * scale
+                px.fill(0xFF000000.toInt(), row, row + scale)
+            }
+        }
+        return Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888)
+    }
+
+    private fun qrImage(bmp: Bitmap) = col.addView(ImageView(this).apply {
+        setImageDrawable(BitmapDrawable(resources, bmp).apply { isFilterBitmap = false })
+        contentDescription = "配對用的 QR code"
+        layoutParams = LinearLayout.LayoutParams(bmp.width, bmp.height).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            topMargin = (10 * dp).toInt()
+            bottomMargin = (6 * dp).toInt()
+        }
+    })
+
     /** The code in two lines of four groups, large and monospaced. */
     private fun codeBox(code: String) = col.addView(TextView(this).apply {
         val groups = code.split('-')
@@ -137,7 +200,7 @@ class SyncActivity : Activity() {
         setLineSpacing(0f, 1.4f)
         val v = (14 * dp).toInt()
         setPadding(v / 2, v, v / 2, v)
-        background = android.graphics.drawable.GradientDrawable().apply {
+        background = GradientDrawable().apply {
             setColor(p.key)
             cornerRadius = 10 * dp
             setStroke(dp.toInt().coerceAtLeast(1), p.shadow)
@@ -164,6 +227,7 @@ class SyncActivity : Activity() {
 
     private fun render() {
         col.removeAllViews()
+        onJoinScreen = false
         heading("同步學過的詞")
         body(
             "在手機、電腦之間同步你選過的詞。詞庫在這台裝置上加密後才上傳，" +
@@ -177,6 +241,17 @@ class SyncActivity : Activity() {
             plan?.needed == true -> paywall()
             code == null -> setUpCode(token)
             else -> signedInReady(code)
+        }
+        if (!onJoinScreen) stopPairing() else if (resumed) startPairing()
+    }
+
+    /** Run `step` after this render (it may render again itself), one at a time. */
+    private fun later(step: () -> Unit) {
+        if (queued) return
+        queued = true
+        col.post {
+            queued = false
+            if (!isDestroyed) step()
         }
     }
 
@@ -284,45 +359,48 @@ class SyncActivity : Activity() {
                 statusLine()
                 if (busy) Unit
                 else if (statusIsError) button("重試") { status = ""; statusIsError = false; render() }
-                else checkRemote(token)
+                else later { checkRemote(token) }
             }
-            hasData || typeCode -> enterCode(hasData)
-            else -> firstDevice()
+            hasData && typeCode -> enterCode()
+            hasData -> joinFromOtherDevice()
+            else -> {
+                body("正在設定…", 14f, p.muted)
+                later { firstDevice() }
+            }
         }
         heading("登出")
         button("登出") { signOut() }
     }
 
-    /** First device: make the code and show it. */
+    /** First device: make the code quietly and sync right away; it can be looked up later. */
     private fun firstDevice() {
-        val code = newCode ?: Native.syncNewCode().also { newCode = it }
-        heading("你的復原碼")
-        body("其他裝置要輸入這組復原碼，才能讀取同步的詞。請抄下來或存在密碼管理工具裡。")
-        codeBox(code)
-        button("複製復原碼") { copy(code) }
-        body(
-            "⚠ 弄丟復原碼，雲端上的資料就無法復原（我們也沒辦法幫你找回）。" +
-                "這台裝置上的詞不受影響。",
-            14f,
-            p.initial,
-        )
-        button("我已記下，開始同步") {
-            Sync.setCode(this, code)
-            newCode = null
-            syncNow()
-        }
-        statusLine()
-        body("已經在別的裝置設定過？", 13f, p.muted)
-        button("改為輸入現有的復原碼") { typeCode = true; render() }
+        if (Sync.token(this) == null || remoteHasData != false) return render()
+        if (Sync.code(this) == null) Sync.setCode(this, Native.syncNewCode())
+        syncNow()
     }
 
-    /** Another device already synced: type its code. */
-    private fun enterCode(hasData: Boolean) {
+    /** A new device of an account that already syncs: get the code from another device by QR code. */
+    private fun joinFromOtherDevice() {
+        onJoinScreen = true
+        heading("從其他裝置加入")
+        body("這個帳號已經在其他裝置同步過。讓那台裝置把復原碼傳過來就好，不用自己輸入。")
+        bigButton("掃描 QR code") { scanQr() }
+        body("掃描電腦或其他裝置「同步」頁上的 QR code。", 13f, p.muted)
+        statusLine()
+
+        heading("或用另一台已同步的手機掃這個 QR code")
+        val bmp = pairQr
+        if (bmp != null) qrImage(bmp) else body("正在產生 QR code…", 14f, p.muted)
+        body("在那台手機的「同步」頁按「加入新裝置」。收到後這裡會自動完成設定。", 13f, p.muted)
+        if (pairNote.isNotEmpty()) body(pairNote, 13f, p.initial)
+
+        button("改為手動輸入復原碼") { typeCode = true; status = ""; render() }
+    }
+
+    /** Type the code by hand (it is on the other device's 同步 page). */
+    private fun enterCode() {
         heading("輸入復原碼")
-        body(
-            if (hasData) "這個帳號已經在別的裝置同步過。請輸入當時產生的復原碼（在那台裝置的「同步」頁可以看到）。"
-            else "請輸入另一台裝置上的復原碼。",
-        )
+        body("請輸入其他裝置上的復原碼（在那台裝置的「同步」頁按「查看復原碼」）。")
         val field = EditText(this).apply {
             hint = "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
             typeface = Typeface.MONOSPACE
@@ -343,12 +421,9 @@ class SyncActivity : Activity() {
             }
         }
         statusLine()
-        if (!hasData) {
-            button("返回，產生新的復原碼") { typeCode = false; render() }
-        } else {
-            body("忘了復原碼？刪除帳號後重新開始，會產生新的復原碼。雲端上的舊資料會刪除，各裝置上的詞不受影響。", 13f, p.muted)
-            button("刪除帳號") { confirmDelete() }
-        }
+        button("改用 QR code") { typeCode = false; status = ""; render() }
+        body("忘了復原碼，也沒有其他裝置可以幫忙？刪除帳號後重新開始，會產生新的復原碼。雲端上的舊資料會刪除，各裝置上的詞不受影響。", 13f, p.muted)
+        button("刪除帳號") { confirmDelete() }
     }
 
     private fun signedInReady(code: String) {
@@ -364,7 +439,7 @@ class SyncActivity : Activity() {
         statusLine()
         if (statusIsError && status.isNotEmpty() && lastErrorKind == "wrong_key") {
             body("這組復原碼和雲端上的資料對不上，可能是打錯了，或帳號已改用新的復原碼。", 13f, p.muted)
-            button("重新輸入復原碼") {
+            button("重新設定復原碼") {
                 Sync.setCode(this, null)
                 remoteHasData = true
                 status = ""
@@ -372,14 +447,18 @@ class SyncActivity : Activity() {
             }
         }
 
+        heading("加入新裝置")
+        body("在新裝置登入同一個帳號、打開「同步」頁，再用這台掃它顯示的 QR code。", 14f)
+        button("掃描新裝置的 QR code") { scanQr() }
+
         heading("復原碼")
-        body("在其他裝置登入同一個帳號，再輸入這組復原碼。", 14f)
+        body("只有所有裝置都遺失、或要手動輸入時才需要。", 13f, p.muted)
         if (showCode) {
             codeBox(code)
             button("複製復原碼") { copy(code) }
             button("隱藏") { showCode = false; render() }
         } else {
-            button("顯示復原碼") { showCode = true; render() }
+            button("查看復原碼") { showCode = true; render() }
         }
 
         plan?.let { pl ->
@@ -436,7 +515,7 @@ class SyncActivity : Activity() {
         show(r, "")
     }
 
-    private fun syncNow() = background({ Sync.syncNow(this) }) { r ->
+    private fun syncNow(done: String = "") = background({ Sync.syncNow(this) }) { r ->
         if (r.kind == "wrong_key" && Sync.lastSync(this) == 0L) {
             // a code typed just now that doesn't fit: ask again
             Sync.setCode(this, null)
@@ -445,8 +524,156 @@ class SyncActivity : Activity() {
             statusIsError = true
             render()
         } else {
-            show(r, Sync.describe(r))
+            show(r, done + Sync.describe(r))
         }
+    }
+
+    // ---- moving the code by QR code ----
+
+    /** Open the scanner (Play services' UI, QR codes only; no camera permission needed). */
+    private fun scanQr() {
+        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+        status = ""
+        GmsBarcodeScanning.getClient(this, options).startScan()
+            .addOnSuccessListener { b ->
+                if (isDestroyed) return@addOnSuccessListener
+                val text = b.rawValue
+                if (text == null) show(Sync.Result("error\t這不是注音雙拼的 QR code"), "") else scanned(text)
+            }
+            .addOnFailureListener { e ->
+                if (isDestroyed) return@addOnFailureListener
+                // Play services fetches the scanner on first use (or right after install)
+                val downloading = e is MlKitException && e.errorCode == MlKitException.UNAVAILABLE
+                show(Sync.Result("error\t" + if (downloading) "正在下載掃描器，請稍等一下再按一次" else "無法開啟 QR code 掃描器，請稍後再試"), "")
+            }
+    }
+
+    private fun scanned(qr: String) {
+        val token = Sync.token(this) ?: return render()
+        val mine = Sync.code(this)
+        background({ Sync.Result(Native.syncScan(Sync.BASE, token, qr, mine)) }) { r ->
+            val what = r.values.firstOrNull()
+            when {
+                r.ok && what == "sent" -> show(r, "已傳送，新裝置會自動完成設定")
+                r.ok && what == "code" && mine == null -> {
+                    received(r.values.getOrNull(1).orEmpty())
+                }
+                r.ok -> show(r, "這台已經設定好了。要加入新裝置，請掃新裝置上顯示的 QR code。")
+                else -> show(Sync.Result("error\t" + scanError(r)), "")
+            }
+        }
+    }
+
+    private fun scanError(r: Sync.Result) = when (r.kind) {
+        "other_account" -> "兩台裝置登入的不是同一個帳號"
+        "not_our_qr" -> "這不是注音雙拼的 QR code"
+        "pair_expired" -> "這個 QR code 已過期，請掃新裝置上最新的 QR code"
+        "no_code" -> "這台還沒設定好，不能幫其他裝置加入。請掃已同步裝置上的 QR code。"
+        else -> r.message
+    }
+
+    // A new device shows a pairing QR code and asks the server every 2 s whether another
+    // device has left the code there. The request (its secret key) lives in memory only.
+    @Volatile private var pairGen = 0
+    private var pairThread: Thread? = null
+    /** the pairing request (Native.pairNew) and its QR code */
+    @Volatile private var pairState: String? = null
+    private var pairQr: Bitmap? = null
+    /** a problem reaching the server, under the QR code */
+    private var pairNote = ""
+    private var onJoinScreen = false
+    private var resumed = false
+
+    private fun startPairing() {
+        if (pairThread != null) return
+        val token = Sync.token(this) ?: return
+        val gen = ++pairGen
+        pairThread = Thread { pairLoop(token, gen) }.apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun stopPairing() {
+        val t = pairThread ?: return
+        pairGen++
+        pairThread = null
+        t.interrupt()
+    }
+
+    /** On the main thread, if this loop is still the current one. */
+    private fun pairUi(gen: Int, f: () -> Unit) = runOnUiThread { if (gen == pairGen && !isDestroyed) f() }
+
+    private fun pairNoteSet(gen: Int, note: String) = pairUi(gen) {
+        if (pairNote != note) {
+            pairNote = note
+            if (!busy) render()
+        }
+    }
+
+    private fun pairLoop(token: String, gen: Int) {
+        var state = pairState
+        var opened = false
+        while (gen == pairGen) {
+            if (state == null) {
+                val parts = Native.pairNew().split('\t', limit = 2)
+                val s = parts[0]
+                val bmp = qrBitmap(parts.getOrElse(1) { "" })
+                state = s
+                opened = false
+                pairUi(gen) {
+                    pairState = s
+                    pairQr = bmp
+                    if (!busy) render()
+                }
+            }
+            val r = Sync.Result(
+                if (opened) Native.syncPairPoll(Sync.BASE, token, state)
+                else Native.syncPairOpen(Sync.BASE, token, state),
+            )
+            if (gen != pairGen) return
+            var wait = 2000L
+            when {
+                r.ok && !opened -> { opened = true; pairNoteSet(gen, "") }
+                r.ok -> {
+                    val code = r.values.firstOrNull().orEmpty()
+                    if (code.isNotEmpty()) {
+                        pairUi(gen) { received(code) }
+                        return
+                    }
+                    pairNoteSet(gen, "")
+                }
+                // the slot lived its 10 minutes: a new QR code, quietly
+                r.kind == "pair_expired" -> { state = null; continue }
+                r.kind == "not_logged_in" -> {
+                    pairUi(gen) { Sync.sessionExpired(this); render() }
+                    return
+                }
+                else -> {
+                    pairNoteSet(gen, if (r.kind == "network") "連不上同步伺服器，會自動重試…" else r.message)
+                    wait = 5000L
+                }
+            }
+            try {
+                Thread.sleep(wait)
+            } catch (e: InterruptedException) {
+                return
+            }
+        }
+    }
+
+    /** The code arrived (from another device, or a scanned code QR): save it and sync. */
+    private fun received(code: String) {
+        forgetPairing()
+        Sync.setCode(this, code)
+        syncNow("已完成設定。")
+    }
+
+    private fun forgetPairing() {
+        stopPairing()
+        pairState = null
+        pairQr = null
+        pairNote = ""
     }
 
     private fun signInWithGoogle() {
@@ -510,7 +737,7 @@ class SyncActivity : Activity() {
             .setTitle("登出同步？")
             .setMessage(
                 "這台裝置上學過的詞會留著，只是不再同步。" +
-                    (if (code != null) "\n\n之後再登入需要輸入復原碼：\n$code" else ""),
+                    (if (code != null) "\n\n之後再登入，可以從其他已同步的裝置加入；沒有其他裝置的話，需要這組復原碼：\n$code" else ""),
             )
             .setPositiveButton("登出") { _, _ ->
                 val token = Sync.token(this)
@@ -521,10 +748,11 @@ class SyncActivity : Activity() {
                 }) {
                     Sync.clear(this)
                     remoteHasData = null
-                    newCode = null
+                    typeCode = false
                     showCode = false
                     plan = null
                     planAsked = false
+                    forgetPairing()
                     show(it, "已登出")
                 }
             }
@@ -545,10 +773,11 @@ class SyncActivity : Activity() {
                     if (r.ok) {
                         Sync.clear(this)
                         remoteHasData = null
-                        newCode = null
+                        typeCode = false
                         showCode = false
                         plan = null
                         planAsked = false
+                        forgetPairing()
                     }
                     show(r, "帳號已刪除")
                 }
