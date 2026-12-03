@@ -64,7 +64,7 @@ python3 -I tools/eval_errors.py data/generated/dict.tsv eval.out              # 
 ```
 
 - 版本號取自 `macos/Info.plist` 的 `CFBundleShortVersionString`；發新版前改它（和 `CFBundleVersion`）。
-- 需要（一次性）：Xcode → Settings → Accounts → Manage Certificates 建立團隊 2JNWA862PG 的「Developer ID Application」與「Developer ID Installer」憑證；公證帳號 `xcrun notarytool store-credentials zsp-notary --apple-id <Apple ID> --team-id 2JNWA862PG`（輸入 appleid.apple.com 產生的 App 專用密碼）。缺什麼腳本會說。
+- 需要（一次性）：團隊 2JNWA862PG 的「Developer ID Application」與「Developer ID Installer」憑證（只有帳號持有人能建立，Xcode 不行就到 developer.apple.com 用 CSR 建）；公證帳號用 App Store Connect API 金鑰：`xcrun notarytool store-credentials zsp-notary --key ~/.appstoreconnect/private_keys/AuthKey_<ID>.p8 --key-id <ID> --issuer <Issuer ID>`（也可以改用 `--apple-id` 加 App 專用密碼）。缺什麼腳本會說。
 - 詞庫與模型讀 `data/generated/dict.bin`、`lm.bin`（或 `ZSP_DATA_DIR`），打包進 App 的 `Contents/Resources`。
 - 安裝到 `/Library/Input Methods`（所有使用者，安裝程式會要管理者密碼），只支援 Apple silicon、macOS 13 以上。安裝後自動結束舊版、登錄並啟用輸入法；若有開發版 `~/Library/Input Methods/ZhuyinShuangpin.app` 會被移除（同一個 bundle id 會互相干擾）。使用者的 `user.json`、`settings.json` 仍在 `~/Library/Application Support/ZhuyinShuangpin`。
 - App 啟動時，`Contents/Resources` 有 dict.bin 和 lm.bin 就用那份，否則（`install.sh` 的開發版）讀使用者資料夾裡的。
@@ -80,6 +80,18 @@ python3 -I tools/eval_errors.py data/generated/dict.tsv eval.out              # 
 使用者詞庫存在 `~/Library/Application Support/ZhuyinShuangpin/user.json`。
 
 換鍵位：點選單列的 ㄓ 圖示 →「鍵位方案」，可選自然碼、小鶴、微軟雙拼、大千式、注音（大千），立即生效，選擇記在同一資料夾的 `settings.json`。要用自己的鍵位，把方案檔存成 `scheme.json` 放進資料夾（選單「打開資料夾」），選單就會多出「自訂」。
+
+## iPhone 上傳 TestFlight
+
+```
+cd ios
+xcodebuild -project ZhuyinShuangpin.xcodeproj -scheme ZhuyinApp -configuration Release \
+  -destination 'generic/platform=iOS' -archivePath build/ZhuyinShuangpin.xcarchive -allowProvisioningUpdates archive
+xcodebuild -exportArchive -archivePath build/ZhuyinShuangpin.xcarchive -exportOptionsPlist build/export.plist \
+  -exportPath build/export -allowProvisioningUpdates   # method app-store-connect、destination upload、自動遞增 build 號
+```
+
+用 Xcode 裡登入的帳號持有人身分簽名（「App 管理」權限的 API 金鑰不能用雲端發佈憑證）。App Store Connect 上的 App：注音雙拼（SKU zhuyin-shuangpin-ios，主要語言繁體中文）。
 
 ## 加密同步（伺服器已上線；iPhone、Android 已接上）
 
