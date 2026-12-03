@@ -9,7 +9,19 @@
 //   GET    /v1/dict     → {version, blob} (blob = base64), or {version: 0} if none yet
 //   PUT    /v1/dict     {version, blob} → {version}; 409 {version} if `version` is stale
 //   POST   /v1/logout
-//   DELETE /v1/account  → deletes the account, its sessions and its data
+//   DELETE /v1/account  → deletes the account, its sessions, its data and its subscription records
+//
+// The paid sync plan (in-app subscription; typing stays free), see purchase.ts:
+//   GET    /v1/me                    → {subscribed, expires, platform, product_id, required}
+//   POST   /v1/purchase/apple        {signedTransaction}         → like /v1/me
+//   POST   /v1/purchase/google       {productId, purchaseToken}  → like /v1/me
+//   POST   /v1/notifications/apple   App Store Server Notifications V2 ({signedPayload})
+//   POST   /v1/notifications/google  Play Real-time Developer Notifications (Pub/Sub push)
+// With REQUIRE_SUBSCRIPTION="1", GET/PUT /v1/dict answer 402 without an active subscription.
+// Login, logout, /v1/me, purchases and account deletion never need one.
+
+import { HttpError, json } from "./http";
+import { entitlement, notifyApple, notifyGoogle, purchaseApple, purchaseDev, purchaseGoogle } from "./purchase";
 
 export interface Env {
   DB: D1Database;
@@ -17,6 +29,18 @@ export interface Env {
   APPLE_CLIENT_IDS: string;
   /** "1" only in local development (.dev.vars): allows provider "dev" with any subject */
   DEV_LOGIN?: string;
+  /** "1": dict upload/download need an active subscription (402 otherwise) */
+  REQUIRE_SUBSCRIPTION?: string;
+  /** App Store bundle id and Play package name; both default to im.taiwan.zhuyin */
+  APPLE_BUNDLE_ID?: string;
+  GOOGLE_PLAY_PACKAGE?: string;
+  /** secret: the Play service account's JSON key, for the Play Developer API */
+  GOOGLE_PLAY_SERVICE_ACCOUNT?: string;
+  /** secret: if set, the Pub/Sub push endpoint URL must end in ?token=<this> */
+  GOOGLE_RTDN_TOKEN?: string;
+  /** local tests only, honoured only with DEV_LOGIN=1: a test root CA (base64 DER), a mock Play API */
+  APPLE_TEST_ROOT?: string;
+  GOOGLE_PLAY_API?: string;
 }
 
 const MAX_BLOB = 1 << 20; // 1 MiB of ciphertext is tens of thousands of words
@@ -33,19 +57,6 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
-class HttpError extends Error {
-  constructor(public status: number, message: string) {
-    super(message);
-  }
-}
-
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
-  });
-}
-
 async function route(req: Request, env: Env): Promise<Response> {
   const { pathname } = new URL(req.url);
   const key = `${req.method} ${pathname}`;
@@ -53,9 +64,22 @@ async function route(req: Request, env: Env): Promise<Response> {
     case "POST /v1/login":
       return login(req, env);
     case "GET /v1/dict":
-      return getDict(await auth(req, env), env);
+      return getDict(await paid(await auth(req, env), env), env);
     case "PUT /v1/dict":
-      return putDict(await auth(req, env), req, env);
+      return putDict(await paid(await auth(req, env), env), req, env);
+    case "GET /v1/me":
+      return json(await entitlement(await auth(req, env), env));
+    case "POST /v1/purchase/apple":
+      return json(await purchaseApple(await auth(req, env), req, env));
+    case "POST /v1/purchase/google":
+      return json(await purchaseGoogle(await auth(req, env), req, env));
+    case "POST /v1/purchase/dev":
+      if (env.DEV_LOGIN !== "1") break;
+      return json(await purchaseDev(await auth(req, env), req, env));
+    case "POST /v1/notifications/apple":
+      return notifyApple(req, env);
+    case "POST /v1/notifications/google":
+      return notifyGoogle(req, env);
     case "POST /v1/logout": {
       await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await tokenHash(req)).run();
       return json({ ok: true });
@@ -64,6 +88,7 @@ async function route(req: Request, env: Env): Promise<Response> {
       const account = await auth(req, env);
       await env.DB.batch([
         env.DB.prepare("DELETE FROM dicts WHERE account_id = ?").bind(account),
+        env.DB.prepare("DELETE FROM subscriptions WHERE account_id = ?").bind(account),
         env.DB.prepare("DELETE FROM sessions WHERE account_id = ?").bind(account),
         env.DB.prepare("DELETE FROM accounts WHERE id = ?").bind(account),
       ]);
@@ -110,6 +135,14 @@ async function auth(req: Request, env: Env): Promise<string> {
     .bind(await tokenHash(req))
     .first<string>("account_id");
   if (!account) throw new HttpError(401, "not logged in");
+  return account;
+}
+
+/** The account, if it may sync: with REQUIRE_SUBSCRIPTION=1 that needs an active subscription. */
+async function paid(account: string, env: Env): Promise<string> {
+  if (env.REQUIRE_SUBSCRIPTION === "1" && !(await entitlement(account, env)).subscribed) {
+    throw new HttpError(402, "subscription required");
+  }
   return account;
 }
 

@@ -474,7 +474,7 @@ pub unsafe extern "C" fn zsp_string_free(p: *mut c_char) {
 // Blocking network calls: call them off the main thread. Status codes (also in zsp.h):
 // 0 ok, -1 bad arguments / engine not started, -2 not logged in (log in again),
 // -3 the cloud copy was made with another recovery code, -4 the recovery code is mistyped,
-// -5 network error, -6 server error.
+// -5 network error, -6 server error, -7 syncing needs the paid sync plan.
 
 const SYNC_BAD_ARGS: i32 = -1;
 
@@ -486,7 +486,55 @@ fn sync_status(e: &zsp_sync::Error) -> i32 {
         BadCode => -4,
         Network(_) => -5,
         Server(..) => -6,
+        PaymentRequired => -7,
     }
+}
+
+/// An entitlement call's result as JSON (free with `zsp_string_free`), or NULL with `*status`.
+unsafe fn entitlement_out(r: Option<Result<zsp_sync::Entitlement, zsp_sync::Error>>, status: *mut i32) -> *mut c_char {
+    let (code, json) = match r {
+        Some(Ok(e)) => (0, out(serde_json::to_string(&e).expect("json"))),
+        Some(Err(e)) => (sync_status(&e), std::ptr::null_mut()),
+        None => (SYNC_BAD_ARGS, std::ptr::null_mut()),
+    };
+    if !status.is_null() {
+        *status = code;
+    }
+    json
+}
+
+/// The account's sync plan: `{"subscribed":bool,"expires":ms|null,"platform":…,"product_id":…,
+/// "required":bool}` (free with `zsp_string_free`), or NULL with `*status` < 0.
+///
+/// # Safety
+/// The strings must be valid NUL-terminated UTF-8; `status` NULL or a valid pointer.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_sync_me(base_url: *const c_char, token: *const c_char, status: *mut i32) -> *mut c_char {
+    let r = match (arg(base_url), arg(token)) {
+        (Some(b), Some(t)) => Some(zsp_sync::Client::new(b, t).me()),
+        _ => None,
+    };
+    entitlement_out(r, status)
+}
+
+/// Report an App Store purchase (StoreKit 2 `Transaction.jwsRepresentation`) so the server can
+/// verify it. Returns the account's plan like `zsp_sync_me`, or NULL with `*status` < 0
+/// (-6 if the server refused the transaction).
+///
+/// # Safety
+/// The strings must be valid NUL-terminated UTF-8; `status` NULL or a valid pointer.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_sync_report_apple(
+    base_url: *const c_char,
+    token: *const c_char,
+    signed_transaction: *const c_char,
+    status: *mut i32,
+) -> *mut c_char {
+    let r = match (arg(base_url), arg(token), arg(signed_transaction)) {
+        (Some(b), Some(t), Some(s)) => Some(zsp_sync::Client::new(b, t).report_apple(s)),
+        _ => None,
+    };
+    entitlement_out(r, status)
 }
 
 /// Non-null C string as &str.
@@ -649,6 +697,17 @@ mod tests {
         assert_eq!(sync_status(&BadCode), -4);
         assert_eq!(sync_status(&Network("x".into())), -5);
         assert_eq!(sync_status(&Server(500, "x".into())), -6);
+        assert_eq!(sync_status(&PaymentRequired), -7);
+        unsafe {
+            let mut status = 1;
+            assert!(zsp_sync_me(cs("http://127.0.0.1:9").as_ptr(), std::ptr::null(), &mut status).is_null());
+            assert_eq!(status, -1);
+            assert!(zsp_sync_me(cs("http://127.0.0.1:9").as_ptr(), cs("t").as_ptr(), &mut status).is_null());
+            assert_eq!(status, -5);
+            let s = cs("jws");
+            assert!(zsp_sync_report_apple(cs("http://127.0.0.1:9").as_ptr(), cs("t").as_ptr(), s.as_ptr(), &mut status).is_null());
+            assert_eq!(status, -5);
+        }
         unsafe {
             let (b, t) = (cs("http://127.0.0.1:9"), cs("token"));
             // a mistyped code fails before any network call
@@ -695,6 +754,19 @@ mod tests {
         let token = zsp_sync::Client::login_dev(&base, &who).unwrap();
         let code = zsp_sync::RecoveryCode::generate();
         let k = |z: &str| vec![z.to_string()];
+        unsafe {
+            let mut status = 1;
+            let (b, t) = (cs(&base), cs(&token));
+            let me = take(zsp_sync_me(b.as_ptr(), t.as_ptr(), &mut status)).unwrap();
+            assert_eq!(status, 0);
+            let me: zsp_sync::Entitlement = serde_json::from_str(&me).unwrap();
+            assert!(!me.subscribed);
+            assert_eq!(me.may_sync(), !me.required);
+            let jws = cs("a.b.c");
+            assert!(zsp_sync_report_apple(b.as_ptr(), t.as_ptr(), jws.as_ptr(), &mut status).is_null());
+            assert_eq!(status, -6, "the server refuses a transaction it can't verify");
+        }
+        zsp_sync::Client::new(&base, &token).grant_dev(None).unwrap();
         // another device puts a word in the cloud
         let mut other = UserDict::default();
         other.learn("美", &k("ㄇㄟˇ"));

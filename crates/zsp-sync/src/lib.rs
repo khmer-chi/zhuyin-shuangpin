@@ -32,6 +32,8 @@ pub enum Error {
     WrongKey,
     /// 401: log in again
     NotLoggedIn,
+    /// 402: syncing needs the paid sync plan (the server has REQUIRE_SUBSCRIPTION on)
+    PaymentRequired,
     Network(String),
     Server(u16, String),
 }
@@ -42,6 +44,7 @@ impl std::fmt::Display for Error {
             Error::BadCode => write!(f, "復原碼不正確"),
             Error::WrongKey => write!(f, "雲端資料是用另一組復原碼加密的"),
             Error::NotLoggedIn => write!(f, "請重新登入"),
+            Error::PaymentRequired => write!(f, "同步需要訂閱同步方案"),
             Error::Network(e) => write!(f, "連不上同步伺服器：{e}"),
             Error::Server(s, e) => write!(f, "同步伺服器錯誤 {s}：{e}"),
         }
@@ -146,6 +149,28 @@ struct Put<'a> {
     blob: &'a str,
 }
 
+/// The account's sync plan, as the server sees it (`GET /v1/me`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entitlement {
+    /// an active subscription (or one in a billing grace period)
+    pub subscribed: bool,
+    /// ms since the epoch: when the active subscription (or the latest lapsed one) ends
+    pub expires: Option<u64>,
+    /// "apple", "google" (or "dev" on a local test server)
+    pub platform: Option<String>,
+    pub product_id: Option<String>,
+    /// whether the server needs a subscription for syncing at all
+    #[serde(default)]
+    pub required: bool,
+}
+
+impl Entitlement {
+    /// Syncing is allowed: subscribed, or the server doesn't ask for it.
+    pub fn may_sync(&self) -> bool {
+        self.subscribed || !self.required
+    }
+}
+
 /// What a sync did.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Report {
@@ -202,6 +227,7 @@ impl Client {
         match status {
             200..=299 | 409 => serde_json::from_str(&text).map_err(|e| Error::Server(status, e.to_string())),
             401 => Err(Error::NotLoggedIn),
+            402 => Err(Error::PaymentRequired),
             _ => Err(Error::Server(status, text)),
         }
     }
@@ -243,6 +269,31 @@ impl Client {
         self.send::<Remote>("GET", "/v1/dict", None).map(|r| r.blob.is_some())
     }
 
+    /// The account's subscription state.
+    pub fn me(&self) -> Result<Entitlement, Error> {
+        self.send("GET", "/v1/me", None)
+    }
+
+    /// Report an App Store purchase (StoreKit 2 `Transaction.jwsRepresentation`); the server
+    /// verifies Apple's signature and returns the updated state. Finish the transaction after.
+    pub fn report_apple(&self, signed_transaction: &str) -> Result<Entitlement, Error> {
+        self.send("POST", "/v1/purchase/apple", Some(serde_json::json!({ "signedTransaction": signed_transaction })))
+    }
+
+    /// Report a Google Play subscription purchase; the server checks it with Google.
+    /// Acknowledge the purchase after this succeeds.
+    pub fn report_google(&self, product_id: &str, purchase_token: &str) -> Result<Entitlement, Error> {
+        let body = serde_json::json!({ "productId": product_id, "purchaseToken": purchase_token });
+        self.send("POST", "/v1/purchase/google", Some(body))
+    }
+
+    /// Local development server only (DEV_LOGIN=1): give this account a subscription until
+    /// `expires` (ms since the epoch), or for 30 days.
+    pub fn grant_dev(&self, expires: Option<u64>) -> Result<Entitlement, Error> {
+        let body = expires.map_or_else(|| serde_json::json!({}), |e| serde_json::json!({ "expires": e }));
+        self.send("POST", "/v1/purchase/dev", Some(body))
+    }
+
     pub fn logout(&self) -> Result<(), Error> {
         self.send::<serde_json::Value>("POST", "/v1/logout", None).map(|_| ())
     }
@@ -270,6 +321,20 @@ mod tests {
     }
 
     #[test]
+    fn entitlement_json() {
+        let e: Entitlement = serde_json::from_str(
+            r#"{"subscribed":true,"expires":1800000000000,"platform":"apple","product_id":"im.taiwan.zhuyin.sync.yearly","required":true}"#,
+        )
+        .unwrap();
+        assert!(e.subscribed && e.may_sync());
+        assert_eq!(e.expires, Some(1_800_000_000_000));
+        let none: Entitlement =
+            serde_json::from_str(r#"{"subscribed":false,"expires":null,"platform":null,"product_id":null}"#).unwrap();
+        assert!(!none.required && none.may_sync(), "a server without `required` doesn't block");
+        assert!(!Entitlement { required: true, ..none }.may_sync());
+    }
+
+    #[test]
     fn encryption_needs_the_same_code() {
         let (a, b) = (RecoveryCode::generate(), RecoveryCode::generate());
         let blob = a.encrypt("課金".as_bytes());
@@ -292,6 +357,20 @@ mod tests {
         let phone = Client::new(&base, &Client::login_dev(&base, &who).unwrap());
         let mac = Client::new(&base, &Client::login_dev(&base, &who).unwrap());
         let k = |z: &str| vec![z.to_string()];
+
+        // the paid plan: a server with REQUIRE_SUBSCRIPTION=1 refuses to sync without it
+        let me = phone.me().unwrap();
+        assert!(!me.subscribed);
+        assert_eq!(me.platform, None);
+        if me.required {
+            assert!(!me.may_sync());
+            assert!(matches!(phone.has_data(), Err(Error::PaymentRequired)));
+        }
+        let me = mac.grant_dev(None).unwrap();
+        assert!(me.subscribed && me.may_sync());
+        assert_eq!(me.platform.as_deref(), Some("dev"));
+        assert_eq!(phone.me().unwrap(), me, "same account");
+        assert!(matches!(phone.report_apple("not-a-jws"), Err(Error::Server(400, _))));
 
         assert!(!phone.has_data().unwrap());
         let (mut p, mut m) = (UserDict::default(), UserDict::default());
