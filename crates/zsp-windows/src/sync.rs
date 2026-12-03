@@ -131,7 +131,7 @@ pub fn ago(then: u64, now: u64) -> String {
 pub fn describe(e: &Error) -> String {
     match e {
         Error::NotLoggedIn => "登入已過期，請重新登入。".into(),
-        Error::WrongKey => "雲端的資料是用另一組復原碼加密的。請輸入第一次設定同步時記下的復原碼。".into(),
+        Error::WrongKey => "雲端的資料是用另一組復原碼加密的。請從已經同步的裝置重新加入，或輸入它「查看復原碼」顯示的復原碼。".into(),
         Error::BadCode => "復原碼不正確，請檢查有沒有打錯。".into(),
         Error::Network(_) => "連不上同步伺服器，請檢查網路。".into(),
         Error::Server(402, _) | Error::PaymentRequired => "這個帳號需要訂閱同步方案才能同步（在手機 App 裡購買）。".into(),
