@@ -4,6 +4,7 @@
 name: ZhuyinShuangpin
 options:
   bundleIdPrefix: im.taiwan
+  developmentLanguage: zh-Hant
   deploymentTarget:
     iOS: "16.0"
   createIntermediateGroups: true
