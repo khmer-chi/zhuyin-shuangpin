@@ -30,6 +30,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
         // the scheme may have been changed in the app
         let schemeChanged = ZspEngine.syncSchemeFromSettings()
         if schemeChanged { logic.reset() }
+        ZspEngine.reloadUserWords() // words the app synced from other devices
         keyboard.globeTarget = self
         keyboard.showsGlobe = needsInputModeSwitchKey
         keyboard.rebuild()

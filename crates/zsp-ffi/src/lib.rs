@@ -364,8 +364,10 @@ pub unsafe extern "C" fn zsp_merge_user_file(path: *const c_char) -> i32 {
     };
     let Ok(other) = UserDict::from_json(&text) else { return -1 };
     with(|g| {
-        g.engine.user.merge(&other);
-        save(g);
+        if !g.engine.user.covers(&other) {
+            g.engine.user.merge(&other);
+            save(g);
+        }
         1
     })
     .unwrap_or(-1)
