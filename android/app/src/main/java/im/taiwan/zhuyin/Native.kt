@@ -58,6 +58,24 @@ object Native {
     /** Report a Play subscription purchase for the server to verify; the plan after, like syncMe. */
     @JvmStatic external fun syncReportGoogle(base: String, token: String, productId: String, purchaseToken: String): String
 
+    // Moving the recovery code by QR code (crates/zsp-sync/src/pair.rs).
+    /** A new device's pairing request: "<state>\t<qr text>". Keep the state in memory only. */
+    @JvmStatic external fun pairNew(): String
+    /** Open the pairing slot on the server (it lives 10 minutes): "ok". */
+    @JvmStatic external fun syncPairOpen(base: String, token: String, state: String): String
+    /** "ok\t<code>" once another device sent it, "ok\t" while waiting; "pair_expired\t…" when the slot is gone. */
+    @JvmStatic external fun syncPairPoll(base: String, token: String, state: String): String
+    /**
+     * A scanned QR code; `code` is this device's recovery code or null. "ok\tsent" (answered
+     * another device's pairing request), "ok\tcode\t<code>" (a recovery code QR), or an error:
+     * other_account, pair_expired, not_our_qr, no_code, network, server.
+     */
+    @JvmStatic external fun syncScan(base: String, token: String, qr: String, code: String?): String
+    /** The QR text that carries the recovery code itself, or null if it isn't one. */
+    @JvmStatic external fun codeQrText(code: String): String?
+    /** QR modules: "<width>\t<'1'/'0' × width²>", or null if the text doesn't fit. */
+    @JvmStatic external fun qrModules(text: String): String?
+
     @Volatile private var ready = false
 
     /** Copy dict.bin / lm.bin out of the APK (mmap needs a real file) and start the engine. */

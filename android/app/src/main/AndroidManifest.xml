@@ -12,6 +12,11 @@
         android:theme="@style/AppTheme"
         android:supportsRtl="false">
 
+        <!-- download the QR code scanner UI (Play services) at install, not on first scan -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="barcode_ui" />
+
         <activity
             android:name=".SettingsActivity"
             android:exported="true"
