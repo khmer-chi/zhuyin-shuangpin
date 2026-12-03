@@ -31,6 +31,30 @@ object Sync {
         val message = if (ok) "" else parts.getOrElse(1) { kind }
     }
 
+    /** The account's sync plan (GET /v1/me, see sync/src/purchase.ts). */
+    data class Plan(
+        val subscribed: Boolean,
+        /** ms since the epoch, 0 if none */
+        val expires: Long,
+        /** "google", "apple", "" */
+        val platform: String,
+        val productId: String,
+        /** the server needs a subscription for syncing */
+        val required: Boolean,
+    ) {
+        /** show the plans instead of syncing */
+        val needed get() = required && !subscribed
+
+        companion object {
+            /** From a syncMe / syncReportGoogle result; null if it is an error. */
+            fun of(r: Result): Plan? {
+                if (!r.ok || r.values.size < 5) return null
+                val v = r.values
+                return Plan(v[0] == "1", v[1].toLongOrNull() ?: 0L, v[2], v[3], v[4] == "1")
+            }
+        }
+    }
+
     private fun prefs(c: Context) = c.getSharedPreferences("sync", Context.MODE_PRIVATE)
 
     // ---- secrets (Keystore AES-GCM; the key never leaves the device's keystore) ----

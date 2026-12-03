@@ -104,12 +104,11 @@ xcodebuild -exportArchive -archivePath build/ZhuyinShuangpin.xcarchive -exportOp
 
 ```
 cd sync
-printf 'DEV_LOGIN=1\n' > .dev.vars          # 本機測試用的假登入
-npx wrangler d1 migrations apply zsp-sync --local
-npx wrangler dev --port 8788
-node test/api.mjs                           # 伺服器 API 測試
-cd .. && ZSP_SYNC_URL=http://localhost:8788 cargo test -p zsp-sync -- --ignored   # 兩台裝置經伺服器同步
+./test/run.sh          # 全新的本機 D1 + wrangler dev（埠 8790），API 測試跑兩次：不需訂閱、需要訂閱
+RUST=1 ./test/run.sh   # 連 zsp-sync／zsp-ffi／zsp-android 經伺服器同步的 ignored 測試一起跑
 ```
+
+`test/run.sh` 用 `node test/env.mjs` 產生的環境：假登入（`DEV_LOGIN=1`）、測試用的假 Apple 根憑證（`APPLE_TEST_ROOT`）、指向 `api.mjs` 內建假 Play API 的服務帳戶。這些只在 `DEV_LOGIN=1` 時有效；測試金鑰在 `sync/test/fixtures`（`make-fixtures.sh` 可重做，不保護任何東西）。手動開：`printf 'DEV_LOGIN=1\n' > .dev.vars && npx wrangler d1 migrations apply zsp-sync --local && npx wrangler dev --port 8790`，再 `node test/api.mjs`（沒有測試環境時購買的部分會略過）。
 
 伺服器已部署在 `https://sync.zhuyin.taiwan.im`（D1 資料庫 `zsp-sync`，正式環境沒有假登入）。改了程式或資料表：
 
@@ -119,7 +118,7 @@ npx wrangler d1 migrations apply zsp-sync --remote   # 有新的 migrations 才�
 npx wrangler deploy
 ```
 
-Google 登入已設定（Cloud 專案 `zhuyin-shuangpin`，同意畫面目前是「測試」模式，只有加進測試使用者的帳號能登入）。iPhone（關於 → 同步學過的詞；Apple／Google 登入）和 Android（設定 → 同步設定；Google 登入，Credential Manager）已接上；Android 正式版要把 release 簽章的 SHA-1 加進 OAuth 用戶端。Mac、Windows 見下方。還沒做：訂閱檢查（伺服器回 402 時各平台顯示「需要訂閱」）。
+Google 登入已設定（Cloud 專案 `zhuyin-shuangpin`，同意畫面已正式發布，任何 Google 帳號都能登入）。iPhone（關於 → 同步學過的詞；Apple／Google 登入）和 Android（設定 → 同步設定；Google 登入，Credential Manager）已接上；Android 正式版要把 release 簽章的 SHA-1 加進 OAuth 用戶端。Mac、Windows 見下方。訂閱見下方「同步方案」；Mac／Windows 還沒有購買畫面，伺服器回 402 時顯示「需要訂閱」。
 
 **Mac／Windows（只有 Google 登入）**：輸入法選單（Mac 選單列 ㄓ 圖示、Windows 工作列 中/英 按鈕右鍵）→「同步…」。登入在預設瀏覽器進行（Google 的 installed-app 流程：`http://127.0.0.1:<隨機埠>/` 接回呼 + PKCE，程式在 `crates/zsp-sync/src/oauth.rs`，feature `desktop-oauth`，兩個平台共用）。第一台裝置產生復原碼，否則輸入別台的；之後使用輸入法時安靜同步，最多每 10 分鐘一次（在詞庫複本上連網，結果再合併回執行中的引擎，打字不用等）。
 
@@ -127,3 +126,29 @@ Google 登入已設定（Cloud 專案 `zhuyin-shuangpin`，同意畫面目前是
 - Mac：token 和復原碼存在登入鑰匙圈（服務名 `dev.zsp.inputmethod.ZhuyinShuangpin.sync`）。開發版是臨時簽名，每次重編後第一次讀鑰匙圈可能會詢問。看畫面不用安裝：`target/macos/ZhuyinShuangpin.app/Contents/MacOS/ZhuyinShuangpin --sync-window signin|progress|new|enter|ready [--snapshot 檔名.png]`（假資料，不存不傳）。
 - Windows：同步視窗跑在自己的程序（`rundll32 zhuyin_shuangpin.dll,SyncWindow`，不在打字的 App 裡等瀏覽器）；token 和復原碼用 DPAPI 加密存在 `%APPDATA%\ZhuyinShuangpin\sync.dat`，上次同步時間在 `sync-state.json`。Windows 上 HTTPS 用系統的 SChannel 和憑證庫（交叉編譯不需要 C 工具鏈）。還沒在真的 Windows 上跑過。
 - 沒做 Mac 的 Sign in with Apple：要在 Developer ID 版本嵌入有 Sign in with Apple 能力的描述檔（輸入法的 bundle id 要另建 App ID、併入 `im.taiwan.zhuyin` 的群組），伺服器的 `APPLE_CLIENT_IDS` 也要加上它。帳號依登入身分區分：iPhone 用 Apple 登入的帳號和 Google 帳號是兩個帳號，就算輸入同一組復原碼也不會互通；要讓電腦一起同步，手機請改用 Google 登入。
+
+### 同步方案（訂閱）
+
+打字永遠免費；同步是付費功能，只用 App 內購買：年繳（主要）`im.taiwan.zhuyin.sync.yearly`、月繳 `im.taiwan.zhuyin.sync.monthly`，App Store 訂閱群組「同步方案」，Google Play 用同樣的訂閱 ID，基本方案 `yearly`／`monthly`。價格與免費試用在商店後台設定，App 顯示商店給的在地價格。
+
+- 伺服器（`sync/src/purchase.ts`、`apple.ts`、`google.ts`，資料表 `migrations/0002_subscriptions.sql`）：
+  - `GET /v1/me` → `{subscribed, expires (ms|null), platform, product_id, required}`
+  - `POST /v1/purchase/apple {signedTransaction}`：StoreKit 2 的 JWS 在伺服器上直接驗（x5c 憑證鏈到內嵌的 Apple Root CA - G3、Apple 的標記 OID、bundle id、產品、到期、退款），回傳同 `/v1/me`
+  - `POST /v1/purchase/google {productId, purchaseToken}`：用服務帳戶呼叫 Play Developer API `purchases.subscriptionsv2.get`；沒設 `GOOGLE_PLAY_SERVICE_ACCOUNT` 回 503
+  - `POST /v1/notifications/apple`：App Store Server Notifications V2（同樣驗簽）；`POST /v1/notifications/google?token=…`：Play 即時開發人員通知（Pub/Sub 推送），只會向 Google 重查伺服器已知的 purchase token
+  - 一筆訂閱屬於最後回報它的帳號（換帳號後「恢復購買」會搬過去）；比較舊的商店資料不會蓋掉新的
+  - `REQUIRE_SUBSCRIPTION="1"` 時，`GET/PUT /v1/dict` 沒有有效訂閱回 `402 {"error":"subscription required"}`；登入、登出、`/v1/me`、購買、刪除帳號不受影響。`wrangler.jsonc` 預設 `"0"`，現在的測試者照常用
+- `zsp-sync`：`Client::me()`、`report_apple()`、`report_google()`、`Error::PaymentRequired`；C 介面 `zsp_sync_me`、`zsp_sync_report_apple`（狀態 `-7` = 需要訂閱）；JNI `syncMe`、`syncReportGoogle`（錯誤種類 `payment_required`）
+- iPhone（StoreKit 2，`ios/App/Store.swift`）：伺服器要求訂閱而帳號沒有時，同步畫面改顯示方案、購買、恢復購買、隱私權政策與 Apple 標準 EULA；交易送伺服器確認後才 `finish()`；App 啟動時處理 `Transaction.updates`。`ios/StoreKit/Products.storekit`（測試用價格）已設在 scheme 的 Run（Xcode 執行時可在模擬器試買；模擬器的交易是 Xcode 本機簽的，正式伺服器不會接受）。`-syncDemo paywall` 可截圖
+- Android（Play Billing 9.1.0，`Billing.kt`）：同樣的流程；伺服器確認後才 acknowledge，沒確認的購買下次打開同步畫面會重送；恢復購買 = `queryPurchasesAsync`
+
+伺服器設定（部署時）：
+
+```
+cd sync
+npx wrangler secret put GOOGLE_PLAY_SERVICE_ACCOUNT   # 貼上 Play 服務帳戶的 JSON 金鑰
+npx wrangler secret put GOOGLE_RTDN_TOKEN             # 任一長亂數；Pub/Sub 推送網址加 ?token=<它>
+# 要開始收費時，把 wrangler.jsonc 的 REQUIRE_SUBSCRIPTION 改成 "1" 再 deploy
+```
+
+商店後台：App Store Connect 要簽「付費 App」協議、建訂閱群組和兩個產品、把 App Store Server Notifications（V2）的正式與沙盒網址都設成 `https://sync.zhuyin.taiwan.im/v1/notifications/apple`；Play Console 建兩個訂閱（基本方案 `yearly`／`monthly`）、建服務帳戶並在「使用者和權限」給它看財務資料／管理訂單的權限、在 Pub/Sub 建主題（授權 `google-play-developer-notifications@system.gserviceaccount.com` 發布）和推送訂閱到 `https://sync.zhuyin.taiwan.im/v1/notifications/google?token=…`，再在「營利設定」填主題名稱。

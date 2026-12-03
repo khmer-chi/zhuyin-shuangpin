@@ -19,6 +19,19 @@ final class SyncModel: ObservableObject {
     @Published private(set) var message: String?
     @Published private(set) var lastSync: Date?
     @Published private(set) var provider: String?
+    /// the account's sync plan (GET /v1/me); nil until asked
+    @Published private(set) var plan: Plan?
+
+    /// `GET /v1/me` (see sync/src/purchase.ts)
+    struct Plan: Decodable, Equatable {
+        var subscribed: Bool
+        /// ms since the epoch
+        var expires: Double?
+        var platform: String?
+        var product_id: String?
+        /// the server needs a subscription for syncing
+        var required: Bool
+    }
 
     private let defaults = UserDefaults.standard
     private var demo = false
@@ -29,20 +42,74 @@ final class SyncModel: ObservableObject {
         lastSync = defaults.object(forKey: "syncLast") as? Date
         provider = defaults.string(forKey: "syncProvider")
         #if DEBUG
-        // `-syncDemo new|ready` fakes a signed-in state for screenshots (nothing is stored)
+        // `-syncDemo new|ready|paywall` fakes a signed-in state for screenshots (nothing is stored)
         let args = ProcessInfo.processInfo.arguments
-        if let i = args.firstIndex(of: "-syncDemo"), i + 1 < args.count {
-            demo = true
-            token = "demo"
-            provider = "apple"
-            if args[i + 1] == "new" { code = nil; newCode = Self.generateCode() }
-            else { code = Self.generateCode(); lastSync = Date(); message = "已同步：下載了新的詞" }
-        }
+        if let i = args.firstIndex(of: "-syncDemo"), i + 1 < args.count { startDemo(args[i + 1]) }
         #endif
     }
 
+    #if DEBUG
+    func startDemo(_ kind: String) {
+        demo = true
+        token = "demo"
+        provider = "apple"
+        message = nil
+        plan = Plan(subscribed: kind != "paywall", expires: Date().addingTimeInterval(300 * 86400).timeIntervalSince1970 * 1000,
+                    platform: kind != "paywall" ? "apple" : nil, product_id: Store.productIDs[0], required: true)
+        if kind == "new" { code = nil; newCode = Self.generateCode() }
+        else { code = Self.generateCode(); lastSync = Date(); if kind != "paywall" { message = "已同步：下載了新的詞" } }
+    }
+    #endif
+
+    /// `-syncDemo …` (DEBUG screenshots): nothing goes to the server
+    var isDemo: Bool { demo }
     var signedIn: Bool { token != nil }
     var ready: Bool { token != nil && code != nil }
+    /// signed in, and the server needs a plan this account doesn't have: show the plans
+    var needsPlan: Bool { signedIn && plan.map { $0.required && !$0.subscribed } == true }
+
+    // MARK: plan
+
+    /// Ask the server for the account's plan (quietly: a failure keeps what we had).
+    func refreshPlan() async {
+        guard let token, !demo else { return }
+        let base = Self.baseURL
+        let (json, status): (String?, Int32) = await Task.detached {
+            var s: Int32 = 0
+            let j = ZspEngine.take(zsp_sync_me(base, token, &s))
+            return (j, s)
+        }.value
+        if let json, let p = try? JSONDecoder().decode(Plan.self, from: Data(json.utf8)) { plan = p }
+        else if status == ZSP_SYNC_NOT_LOGGED_IN { forgetSession() }
+    }
+
+    /// Send a StoreKit 2 transaction to the server. True once the server has verified it.
+    func report(signedTransaction jws: String) async -> Bool {
+        guard let token else { return false }
+        if demo {
+            plan?.subscribed = true
+            plan?.platform = "apple"
+            return true
+        }
+        let base = Self.baseURL
+        let (json, status): (String?, Int32) = await Task.detached {
+            var s: Int32 = 0
+            let j = ZspEngine.take(zsp_sync_report_apple(base, token, jws, &s))
+            return (j, s)
+        }.value
+        guard let json, let p = try? JSONDecoder().decode(Plan.self, from: Data(json.utf8)) else {
+            if status == ZSP_SYNC_NOT_LOGGED_IN { forgetSession() }
+            message = status == ZSP_SYNC_SERVER ? "伺服器無法確認這筆購買，請稍後再按「恢復購買」。" : Self.describe(status)
+            return false
+        }
+        let was = plan?.subscribed == true
+        plan = p
+        if p.subscribed && !was {
+            message = "已開通同步方案。"
+            if code != nil { await sync() }
+        }
+        return true
+    }
 
     // MARK: sign-in
 
@@ -61,6 +128,8 @@ final class SyncModel: ObservableObject {
         self.provider = provider
         Keychain.set("token", t)
         defaults.set(provider, forKey: "syncProvider")
+        await refreshPlan()
+        await Store.shared.reportPending() // bought before signing in, or on a lapsed session
         if code != nil { await sync() } // e.g. signing in again after the session expired
     }
 
@@ -144,6 +213,11 @@ final class SyncModel: ObservableObject {
             return
         }
         if r == ZSP_SYNC_NOT_LOGGED_IN { forgetSession() } // keep the code: logging in again resumes
+        if r == ZSP_SYNC_PAYMENT_REQUIRED {
+            await refreshPlan()
+            if plan?.required != true { plan = Plan(subscribed: false, expires: plan?.expires, platform: plan?.platform, product_id: plan?.product_id, required: true) }
+            return // the plans show instead; no message needed
+        }
         if r == ZSP_SYNC_WRONG_CODE {
             self.code = nil // let them type the code this account was set up with
             Keychain.set("code", nil)
@@ -181,6 +255,7 @@ final class SyncModel: ObservableObject {
         token = nil
         provider = nil
         lastSync = nil
+        plan = nil
         Keychain.set("token", nil)
         defaults.removeObject(forKey: "syncProvider")
         defaults.removeObject(forKey: "syncLast")
@@ -197,6 +272,7 @@ final class SyncModel: ObservableObject {
         case ZSP_SYNC_BAD_CODE: return "復原碼不正確，請檢查有沒有打錯。"
         case ZSP_SYNC_NETWORK: return "連不上同步伺服器，請檢查網路。"
         case ZSP_SYNC_SERVER: return "同步伺服器發生錯誤，請稍後再試。"
+        case ZSP_SYNC_PAYMENT_REQUIRED: return "同步需要訂閱同步方案。"
         default: return "同步沒有完成（\(r)）。"
         }
     }
@@ -213,6 +289,8 @@ struct SyncView: View {
         List {
             if !model.signedIn {
                 signInSection
+            } else if model.needsPlan {
+                PlansSection()
             } else if let c = model.newCode {
                 newCodeSection(c)
             } else if !model.ready {
@@ -235,10 +313,12 @@ struct SyncView: View {
         .navigationTitle("同步")
         .disabled(model.busy)
         .overlay { if model.busy { ProgressView() } }
+        .task { await model.refreshPlan() }
         .confirmationDialog("刪除帳號？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("刪除帳號和雲端資料", role: .destructive) { Task { await model.deleteAccount() } }
         } message: {
-            Text("雲端的詞庫會一併刪除，無法復原。這台裝置學過的詞不受影響。")
+            Text("雲端的詞庫會一併刪除，無法復原。這台裝置學過的詞不受影響。"
+                + (model.plan?.subscribed == true ? "\n\n訂閱不會因此取消，請到「設定」→ Apple 帳號 →「訂閱項目」取消。" : ""))
         }
     }
 
@@ -330,6 +410,15 @@ struct SyncView: View {
         Section {
             if let p = model.provider {
                 LabeledContent("登入方式", value: p == "google" ? "Google" : "Apple")
+            }
+            if !model.needsPlan, let plan = model.plan {
+                NavigationLink {
+                    List { PlansSection() }.navigationTitle("同步方案")
+                } label: {
+                    LabeledContent("同步方案", value: plan.subscribed
+                        ? (plan.product_id == Store.productIDs[1] ? "月繳" : "年繳")
+                        : "測試期間免費")
+                }
             }
             Button("登出") { Task { await model.logout() } }
             Button("刪除帳號", role: .destructive) { confirmDelete = true }

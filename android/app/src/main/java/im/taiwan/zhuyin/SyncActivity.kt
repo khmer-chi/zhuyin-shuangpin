@@ -53,12 +53,18 @@ class SyncActivity : Activity() {
     /** the user chose to type an existing code instead of making one */
     private var typeCode = false
     private var showCode = false
+    /** the account's sync plan from the server (null: not asked yet) */
+    private var plan: Sync.Plan? = null
+    private var planAsked = false
+    private lateinit var billing: Billing
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Native.ensure(this)
         p = Palette.of(this)
         dp = resources.displayMetrics.density
+        billing = Billing(this, changed = { if (!isDestroyed) render() }) { r -> purchaseReported(r) }
+        if (Sync.signedIn(this)) billing.restore(quiet = true) // report purchases the server hasn't confirmed
         savedInstanceState?.let {
             newCode = it.getString("new_code")
             typeCode = it.getBoolean("type_code")
@@ -81,6 +87,11 @@ class SyncActivity : Activity() {
             }
         })
         render()
+    }
+
+    override fun onDestroy() {
+        billing.end()
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -160,11 +171,102 @@ class SyncActivity : Activity() {
         )
         val token = Sync.token(this)
         val code = Sync.code(this)
+        if (token != null && !planAsked) checkPlan(token)
         when {
             token == null -> signedOut(code != null)
+            plan?.needed == true -> paywall()
             code == null -> setUpCode(token)
             else -> signedInReady(code)
         }
+    }
+
+    // ---- 同步方案 (subscription) ----
+
+    /** Ask the server for the plan, quietly (no busy state; a failure just leaves it unknown). */
+    private fun checkPlan(token: String) {
+        planAsked = true
+        Thread {
+            val r = Sync.Result(Native.syncMe(Sync.BASE, token))
+            runOnUiThread {
+                if (r.kind == "not_logged_in") Sync.sessionExpired(this)
+                Sync.Plan.of(r)?.let { plan = it }
+                if (!isDestroyed) render()
+            }
+        }.start()
+    }
+
+    /** The server said syncing needs a plan (402). */
+    private fun paymentRequired() {
+        plan = (plan ?: Sync.Plan(false, 0L, "", "", true)).copy(subscribed = false, required = true)
+        planAsked = false // ask again for the details
+    }
+
+    private fun purchaseReported(r: Sync.Result) {
+        if (isDestroyed) return
+        val newPlan = Sync.Plan.of(r)
+        if (newPlan != null) {
+            val was = plan?.subscribed == true
+            plan = newPlan
+            if (newPlan.subscribed && !was) {
+                status = "已開通同步方案"
+                statusIsError = false
+                if (Sync.code(this) != null) return syncNow()
+            }
+        } else {
+            if (r.kind == "not_logged_in") Sync.sessionExpired(this)
+            status = if (r.kind == "server") "伺服器暫時無法確認這筆購買，請稍後按「恢復購買」。" else r.message
+            statusIsError = true
+        }
+        render()
+    }
+
+    private fun planName(id: String) = if (id == Billing.PRODUCT_IDS[1]) "月繳" else "年繳"
+
+    private fun openUrl(url: String) = try {
+        startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+    } catch (e: android.content.ActivityNotFoundException) {
+        Toast.makeText(this, url, Toast.LENGTH_LONG).show()
+    }
+
+    private fun manageSubscription() = openUrl(
+        "https://play.google.com/store/account/subscriptions?package=$packageName" +
+            (plan?.productId?.takeIf { it.isNotEmpty() }?.let { "&sku=$it" } ?: ""),
+    )
+
+    private fun paywall() {
+        Sync.account(this)?.let { body("已登入：$it", 14f, p.muted) }
+        heading("同步方案")
+        body("打字永遠免費；在多台裝置間同步學過的詞需要訂閱。")
+        if (billing.plans.isEmpty() && !billing.loading && billing.error == null) billing.loadPlans()
+        when {
+            billing.loading -> body("正在取得方案…", 14f, p.muted)
+            billing.error != null -> {
+                body(billing.error!!, 14f, p.initial)
+                button("重試") { billing.loadPlans() }
+            }
+        }
+        for (plan in billing.plans) {
+            button(
+                "${planName(plan.id)}　${plan.price}／${plan.per}" +
+                    (if (plan.yearly) "（推薦）" else "") +
+                    (plan.trial?.let { "\n$it" } ?: ""),
+            ) { billing.buy(plan) }
+        }
+        statusLine()
+        button("恢復購買") {
+            status = ""
+            billing.restore()
+        }
+        body(
+            "訂閱會自動續訂，可隨時在 Google Play「付款和訂閱」取消，取消後可用到這期結束。" +
+                "有免費試用的話，試用結束前沒有取消就會開始收費。付款由 Google Play 處理。",
+            13f,
+            p.muted,
+        )
+        button("隱私權政策") { openUrl("https://zhuyin.taiwan.im/privacy") }
+        heading("帳號")
+        button("登出") { signOut() }
+        button("刪除帳號") { confirmDelete() }
     }
 
     private fun signedOut(hadCode: Boolean) {
@@ -280,6 +382,19 @@ class SyncActivity : Activity() {
             button("顯示復原碼") { showCode = true; render() }
         }
 
+        plan?.let { pl ->
+            heading("同步方案")
+            when {
+                pl.subscribed -> {
+                    val until = if (pl.expires > 0) "，這期到 " + SimpleDateFormat("yyyy/M/d", Locale.TAIWAN).format(Date(pl.expires)) else ""
+                    body("${planName(pl.productId)}$until", 14f)
+                    if (pl.platform == "google") button("管理訂閱") { manageSubscription() }
+                    else if (pl.platform == "apple") body("這個訂閱是在 App Store 購買的，請在 iPhone 或 iPad 上管理。", 13f, p.muted)
+                }
+                else -> body("測試期間免費。", 14f, p.muted)
+            }
+        }
+
         heading("帳號")
         button("登出") { signOut() }
         button("刪除帳號") { confirmDelete() }
@@ -300,6 +415,11 @@ class SyncActivity : Activity() {
                 busy = false
                 lastErrorKind = if (r.ok) "" else r.kind
                 if (r.kind == "not_logged_in") Sync.sessionExpired(this)
+                if (r.kind == "payment_required") {
+                    paymentRequired()
+                    if (!isDestroyed) render() // the plans, instead of an error
+                    return@runOnUiThread
+                }
                 if (!isDestroyed) done(r)
             }
         }.start()
@@ -377,6 +497,9 @@ class SyncActivity : Activity() {
                 Sync.signIn(this, r.values[0], account)
                 remoteHasData = null
                 typeCode = false
+                plan = null
+                planAsked = false
+                billing.restore(quiet = true) // a purchase made while signed out
             }
             show(r, "已登入")
         }
@@ -400,6 +523,8 @@ class SyncActivity : Activity() {
                     remoteHasData = null
                     newCode = null
                     showCode = false
+                    plan = null
+                    planAsked = false
                     show(it, "已登出")
                 }
             }
@@ -410,7 +535,10 @@ class SyncActivity : Activity() {
     private fun confirmDelete() {
         AlertDialog.Builder(this)
             .setTitle("刪除同步帳號？")
-            .setMessage("雲端上加密的詞庫和帳號會永久刪除，無法復原。\n\n各裝置上已經學過的詞不受影響。")
+            .setMessage(
+                "雲端上加密的詞庫和帳號會永久刪除，無法復原。\n\n各裝置上已經學過的詞不受影響。" +
+                    (if (plan?.subscribed == true) "\n\n訂閱不會因此取消，請到 Google Play（或 App Store）取消。" else ""),
+            )
             .setPositiveButton("刪除") { _, _ ->
                 val token = Sync.token(this) ?: return@setPositiveButton
                 background({ Sync.Result(Native.syncDeleteAccount(Sync.BASE, token)) }) { r ->
@@ -419,6 +547,8 @@ class SyncActivity : Activity() {
                         remoteHasData = null
                         newCode = null
                         showCode = false
+                        plan = null
+                        planAsked = false
                     }
                     show(r, "帳號已刪除")
                 }

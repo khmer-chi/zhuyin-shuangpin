@@ -47,6 +47,11 @@ int32_t zsp_merge_user_file(const char *path); // merge another user.json in and
 #define ZSP_SYNC_CANCELLED   (-8)  // sign-in cancelled
 #define ZSP_SYNC_NO_CLIENT_SECRET (-9) // this build has no Google desktop client secret
 #define ZSP_SYNC_TIMED_OUT   (-10) // sign-in: the browser never came back
+// The account's sync plan as JSON {"subscribed","expires" (ms|null),"platform","product_id","required"},
+// or NULL with *status < 0. Free with zsp_string_free.
+char *zsp_sync_me(const char *base_url, const char *token, int32_t *status);
+// report a StoreKit 2 transaction (jwsRepresentation) for the server to verify; returns the plan like zsp_sync_me
+char *zsp_sync_report_apple(const char *base_url, const char *token, const char *signed_transaction, int32_t *status);
 // provider "google" or "apple"; returns the session token, or NULL with *status < 0 (status may be NULL)
 char *zsp_sync_login(const char *base_url, const char *provider, const char *id_token, int32_t *status);
 char *zsp_sync_new_code(void);                       // new recovery code "XXXX-XXXX-…" (8 groups of 4)

@@ -195,6 +195,30 @@ pub extern "system" fn Java_im_taiwan_zhuyin_Native_syncNormalizeCode(mut env: J
     }
 }
 
+/// The sync plan: "ok\t<subscribed 0/1>\t<expires ms>\t<platform>\t<product id>\t<required 0/1>".
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_syncMe(mut env: JNIEnv, _: JClass, base: JString, token: JString) -> jstring {
+    let (base, token) = (rstr(&mut env, &base), rstr(&mut env, &token));
+    let s = crate::sync::me(&base, &token);
+    jstr(&mut env, &s)
+}
+
+/// Report a Play purchase for the server to verify; the plan after, like `syncMe`.
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_syncReportGoogle(
+    mut env: JNIEnv,
+    _: JClass,
+    base: JString,
+    token: JString,
+    product_id: JString,
+    purchase_token: JString,
+) -> jstring {
+    let (base, token) = (rstr(&mut env, &base), rstr(&mut env, &token));
+    let (product_id, purchase_token) = (rstr(&mut env, &product_id), rstr(&mut env, &purchase_token));
+    let s = crate::sync::report_google(&base, &token, &product_id, &purchase_token);
+    jstr(&mut env, &s)
+}
+
 /// "ok\t1" if the account already has synced data, "ok\t0" if not.
 #[no_mangle]
 pub extern "system" fn Java_im_taiwan_zhuyin_Native_syncHasData(mut env: JNIEnv, _: JClass, base: JString, token: JString) -> jstring {

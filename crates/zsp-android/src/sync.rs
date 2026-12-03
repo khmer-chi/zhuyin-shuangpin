@@ -2,10 +2,10 @@
 //!
 //! Every network call blocks; Kotlin runs them off the main thread. Results are
 //! tab-separated: "ok" and the payload, or an error kind and a message for the user.
-//! Kinds: bad_code, wrong_key, not_logged_in, network, server, not_ready.
+//! Kinds: bad_code, wrong_key, not_logged_in, payment_required, network, server, not_ready.
 
 use zsp_core::UserDict;
-use zsp_sync::{Client, Error, RecoveryCode};
+use zsp_sync::{Client, Entitlement, Error, RecoveryCode};
 
 use crate::Ime;
 
@@ -14,6 +14,7 @@ fn fail(e: &Error) -> String {
         Error::BadCode => "bad_code",
         Error::WrongKey => "wrong_key",
         Error::NotLoggedIn => "not_logged_in",
+        Error::PaymentRequired => "payment_required",
         Error::Network(_) => "network",
         Error::Server(..) => "server",
     };
@@ -56,6 +57,31 @@ pub fn sync(base: &str, token: &str, code: &str, mut local: UserDict) -> (String
         Ok(r) => (format!("ok\t{}\t{}", r.downloaded as u8, r.uploaded as u8), r.downloaded.then_some(local)),
         Err(e) => (fail(&e), None),
     }
+}
+
+/// "ok\t<subscribed 0/1>\t<expires ms, 0 if none>\t<platform>\t<product id>\t<required 0/1>".
+fn plan(r: Result<Entitlement, Error>) -> String {
+    match r {
+        Ok(e) => format!(
+            "ok\t{}\t{}\t{}\t{}\t{}",
+            e.subscribed as u8,
+            e.expires.unwrap_or(0),
+            e.platform.unwrap_or_default(),
+            e.product_id.unwrap_or_default(),
+            e.required as u8
+        ),
+        Err(e) => fail(&e),
+    }
+}
+
+/// The account's sync plan (see `plan`).
+pub fn me(base: &str, token: &str) -> String {
+    plan(Client::new(base, token).me())
+}
+
+/// Report a Play subscription purchase for the server to check with Google; the plan after.
+pub fn report_google(base: &str, token: &str, product_id: &str, purchase_token: &str) -> String {
+    plan(Client::new(base, token).report_google(product_id, purchase_token))
 }
 
 pub fn logout(base: &str, token: &str) -> String {
@@ -116,6 +142,22 @@ mod tests {
         assert!(!r.contains('\n'));
         assert!(login("http://127.0.0.1:9", "google", "x").starts_with("network\t"));
         assert!(logout("http://127.0.0.1:9", "t").starts_with("network\t"));
+        assert!(me("http://127.0.0.1:9", "t").starts_with("network\t"));
+        assert!(fail(&Error::PaymentRequired).starts_with("payment_required\t"));
+    }
+
+    #[test]
+    fn plan_is_one_line() {
+        let e = Entitlement {
+            subscribed: true,
+            expires: Some(1_800_000_000_000),
+            platform: Some("google".into()),
+            product_id: Some("im.taiwan.zhuyin.sync.yearly".into()),
+            required: true,
+        };
+        assert_eq!(plan(Ok(e)), "ok\t1\t1800000000000\tgoogle\tim.taiwan.zhuyin.sync.yearly\t1");
+        let none = Entitlement { subscribed: false, expires: None, platform: None, product_id: None, required: false };
+        assert_eq!(plan(Ok(none)), "ok\t0\t0\t\t\t0");
     }
 
     #[test]
@@ -145,6 +187,16 @@ mod tests {
         let (mut a, mut b) = (Ime::new(&d1, &d1).unwrap(), Ime::new(&d2, &d2).unwrap());
         let ta = Client::login_dev(&base, &who).unwrap();
         let tb = Client::login_dev(&base, &who).unwrap();
+
+        // the paid plan: needed only when the server says so
+        let m = me(&base, &ta);
+        assert!(m.starts_with("ok\t0\t0\t\t\t"), "{m}");
+        if m.ends_with("\t1") {
+            assert!(has_data(&base, &ta).starts_with("payment_required\t"));
+        }
+        assert!(report_google(&base, &ta, "im.taiwan.zhuyin.sync.yearly", "bogus").starts_with("server\t"));
+        Client::new(&base, &ta).grant_dev(None).unwrap();
+        assert!(me(&base, &tb).starts_with("ok\t1\t"));
 
         // first phone: no data yet, so it makes the code
         assert_eq!(has_data(&base, &ta), "ok\t0");

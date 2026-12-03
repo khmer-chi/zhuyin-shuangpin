@@ -85,7 +85,11 @@ targets:
   ZhuyinTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests]
+    sources:
+      - Tests
+      # SKTestSession(configurationFileNamed: "Products") in StoreTests
+      - path: StoreKit/Products.storekit
+        buildPhase: resources
     dependencies:
       - target: ZhuyinApp
     settings:
@@ -100,5 +104,9 @@ schemes:
       targets:
         ZhuyinApp: all
         ZhuyinTests: [test]
+    run:
+      config: Debug
+      # Run from Xcode (Debug): StoreKit testing with the test products, no App Store Connect needed
+      storeKitConfiguration: StoreKit/Products.storekit
     test:
       targets: [ZhuyinTests]

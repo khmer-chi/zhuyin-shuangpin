@@ -53,6 +53,10 @@ object Native {
     @JvmStatic external fun syncNow(base: String, token: String, code: String): String
     @JvmStatic external fun syncLogout(base: String, token: String): String
     @JvmStatic external fun syncDeleteAccount(base: String, token: String): String
+    /** The sync plan: "ok\t<subscribed 0/1>\t<expires ms>\t<platform>\t<product id>\t<required 0/1>". */
+    @JvmStatic external fun syncMe(base: String, token: String): String
+    /** Report a Play subscription purchase for the server to verify; the plan after, like syncMe. */
+    @JvmStatic external fun syncReportGoogle(base: String, token: String, productId: String, purchaseToken: String): String
 
     @Volatile private var ready = false
 
