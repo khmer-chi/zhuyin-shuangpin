@@ -3,12 +3,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source "$HOME/.cargo/env" 2>/dev/null || true
-cargo build --release -p zsp-ffi
+# Apple silicon only; must match LSMinimumSystemVersion in macos/Info.plist
+MIN_MACOS=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" macos/Info.plist)
+export MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS"
+cargo build --release -p zsp-ffi --target aarch64-apple-darwin
+LIB=target/aarch64-apple-darwin/release
 APP=target/macos/ZhuyinShuangpin.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/zh_TW.lproj" "$APP/Contents/Resources/en.lproj"
-swiftc -O -import-objc-header macos/zsp.h macos/main.swift macos/InputController.swift \
-  -Ltarget/release -lzsp_ffi -framework Cocoa -framework InputMethodKit \
+swiftc -O -target "arm64-apple-macos$MIN_MACOS" -import-objc-header macos/zsp.h macos/main.swift macos/InputController.swift \
+  -L"$LIB" -lzsp_ffi -framework Cocoa -framework Carbon -framework InputMethodKit \
   -o "$APP/Contents/MacOS/ZhuyinShuangpin"
 cp macos/Info.plist "$APP/Contents/"
 for l in zh_TW en; do
