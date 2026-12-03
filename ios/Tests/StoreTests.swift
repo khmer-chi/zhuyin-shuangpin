@@ -8,17 +8,35 @@ import XCTest
 /// reported purchase counts as verified.
 @MainActor
 final class StoreTests: XCTestCase {
-    /// Products from StoreKit/Products.storekit through SKTestSession. On the iOS 26.5 simulator
+    /// A StoreKit test session on StoreKit/Products.storekit, or a skip. On the iOS 26.5 simulator
     /// runtime `xcodebuild test` doesn't hand the configuration to storekitd ("not installed for
-    /// development", Apple forums thread 826971), so this skips there; run it from Xcode.
-    func testStoreKitProductsHavePriceAndTrial() async throws {
+    /// development", Apple forums thread 826971); StoreKit then answers from the App Store sandbox
+    /// (the products are live in App Store Connect) and a purchase stops at an Apple Account
+    /// sign-in sheet. A test-session purchase only succeeds when local testing is really on.
+    private func storeKitTesting() async throws -> SKTestSession {
         let session = try SKTestSession(configurationFileNamed: "Products")
         session.disableDialogs = true
+        session.clearTransactions()
+        do {
+            guard #available(iOS 17.0, *) else { throw XCTSkip("needs iOS 17 to check StoreKit testing") }
+            _ = try await session.buyProduct(identifier: Store.productIDs[1])
+        } catch is XCTSkip {
+            throw XCTSkip("needs iOS 17 to check StoreKit testing")
+        } catch {
+            throw XCTSkip("StoreKit testing unavailable from the command line on this simulator runtime; run from Xcode")
+        }
+        session.clearTransactions()
+        return session
+    }
+
+    func testStoreKitProductsHavePriceAndTrial() async throws {
+        let session = try await storeKitTesting()
         let products = try await Product.products(for: Store.productIDs)
-        try XCTSkipIf(products.isEmpty, "StoreKit testing unavailable from the command line on this simulator runtime")
         let yearly = try XCTUnwrap(products.first { $0.id == Store.productIDs[0] })
         XCTAssertEqual(Store.perText(yearly.subscription!.subscriptionPeriod), "年")
-        XCTAssertEqual(yearly.subscription?.introductoryOffer.map(Store.offerText), "免費試用 2 週")
+        XCTAssertEqual(yearly.subscription?.introductoryOffer.map(Store.offerText), "免費試用 1 個月")
+        let monthly = try XCTUnwrap(products.first { $0.id == Store.productIDs[1] })
+        XCTAssertNil(monthly.subscription?.introductoryOffer, "the trial is on the yearly plan only")
 
         session.clearTransactions()
         SyncModel.shared.startDemo("paywall")
@@ -50,6 +68,7 @@ final class StoreTests: XCTestCase {
     /// Screenshots of the paywall and the subscribed state: PNGs in $ZSP_SCREENSHOT_DIR
     /// (pass TEST_RUNNER_ZSP_SCREENSHOT_DIR=… to xcodebuild), also attached to the test result.
     func testPaywallScreenshots() async throws {
+        _ = try await storeKitTesting()
         let model = SyncModel.shared
         model.startDemo("paywall")
         await Store.shared.load()
