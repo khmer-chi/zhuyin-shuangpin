@@ -233,11 +233,7 @@ fn wait_for_callback(listener: &TcpListener, state: &str, deadline: Instant) -> 
 }
 
 fn exchange(cfg: &Config, code: &str, verifier: &str, redirect: &str) -> Result<String, SignInError> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(20)))
-        .build()
-        .into();
+    let agent = crate::agent();
     let mut form = vec![
         ("code", code),
         ("client_id", cfg.client_id.as_str()),

@@ -27,7 +27,22 @@ version and behaves the same way.
 | `, . ? ! : ; ( ) [ ] { } \ < > ~` | full-width punctuation |
 
 The taskbar shows a **中/英** button: left click switches mode, right click
-picks the key scheme (自然碼 / 小鶴 / 微軟雙拼 / 大千式注音雙拼).
+picks the key scheme (自然碼 / 小鶴 / 微軟雙拼 / 大千式注音雙拼) or opens **同步…**.
+
+## Sync (optional)
+
+同步… opens a small window (its own process: `rundll32 zhuyin_shuangpin.dll,SyncWindow`).
+Sign in with Google in your default browser, then either write down the new
+recovery code (first device) or type the one from your other device. After
+that the input method syncs quietly at most every 10 minutes while you type;
+the window also has 立即同步, 登出 and 刪除帳號. Learned words are encrypted
+on the PC before upload. Only Google sign-in is offered on Windows: an
+account made with Sign in with Apple on an iPhone is a different account.
+
+The build needs the Google desktop client secret (see the main README:
+`secrets/google-desktop-client-secret` or `ZSP_GOOGLE_DESKTOP_SECRET`).
+`rundll32 <path>\zhuyin_shuangpin.dll,SyncWindow demo:new` (or `signin`,
+`enter`, `ready`) shows the window with fake data, nothing stored or sent.
 
 ## Files
 
@@ -38,6 +53,8 @@ picks the key scheme (自然碼 / 小鶴 / 微軟雙拼 / 大千式注音雙拼)
 | `C:\Program Files\ZhuyinShuangpin\data\` | `dict.bin`, `lm.bin` |
 | `%APPDATA%\ZhuyinShuangpin\settings.json` | `{"scheme": "ziranma"}` |
 | `%APPDATA%\ZhuyinShuangpin\user.json` | learned words |
+| `%APPDATA%\ZhuyinShuangpin\sync.dat` | sync session + recovery code, DPAPI-encrypted |
+| `%APPDATA%\ZhuyinShuangpin\sync-state.json` | last sync time |
 
 ## Build (on macOS or Linux)
 
@@ -80,5 +97,8 @@ Uninstall: `powershell -ExecutionPolicy Bypass -File .\install.ps1 -Uninstall`
   `%APPDATA%`; there it falls back to defaults and may not save learned words.
 - On Windows on ARM, x64 apps running under emulation need an ARM64X build,
   which is not made yet; native ARM64 and 32-bit apps work.
+- Sync (window, DPAPI, quiet background sync inside apps) only compiles so far;
+  it has not been run on Windows. Sandboxed apps may not reach the network or
+  DPAPI, so they just skip the quiet sync.
 - Alt+digit (forget) depends on TSF passing Alt key combinations to the input
   method, which is not verified.

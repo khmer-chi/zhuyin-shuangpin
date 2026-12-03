@@ -2,9 +2,11 @@
 
 mod candwin;
 mod dll;
+mod dpapi;
 mod langbar;
 mod register;
 mod service;
+mod syncwin;
 
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};

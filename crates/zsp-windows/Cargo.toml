@@ -10,6 +10,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 zsp-core = { path = "../zsp-core" }
+zsp-sync = { path = "../zsp-sync", features = ["desktop-oauth"] }
 serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
@@ -19,6 +20,7 @@ windows = { version = "0.58", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_Security",
+  "Win32_Security_Cryptography",
   "Win32_System_Com",
   "Win32_System_Diagnostics_Debug",
   "Win32_System_LibraryLoader",
@@ -27,6 +29,7 @@ windows = { version = "0.58", features = [
   "Win32_System_SystemServices",
   "Win32_System_Variant",
   "Win32_UI_HiDpi",
+  "Win32_UI_Input_Ime",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",
   "Win32_UI_TextServices",

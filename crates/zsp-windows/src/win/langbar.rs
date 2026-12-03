@@ -18,6 +18,8 @@ use crate::store::SCHEMES;
 const SINK_COOKIE: u32 = 1;
 const MENU_TOGGLE: u32 = 100;
 const MENU_TONE_DIGITS: u32 = 101;
+const MENU_SYNC: u32 = 102;
+const SYNC_LABEL: &str = "同步…";
 const TONE_DIGITS_LABEL: &str = "數字鍵打聲調（Shift＋數字選字）";
 
 #[implement(ITfLangBarItemButton, ITfSource)]
@@ -53,6 +55,10 @@ impl LangBarButton {
         if id == MENU_TOGGLE {
             return toggle_mode(&self.svc, None, false);
         }
+        if id == MENU_SYNC {
+            super::syncwin::open();
+            return Ok(());
+        }
         if id == MENU_TONE_DIGITS {
             let mut s = store();
             let on = !s.tone_digits;
@@ -80,6 +86,7 @@ impl LangBarButton {
             AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
             let check = if tone_digits { MF_CHECKED } else { MF_UNCHECKED };
             AppendMenuW(menu, MF_STRING | check, MENU_TONE_DIGITS as usize, &HSTRING::from(TONE_DIGITS_LABEL))?;
+            AppendMenuW(menu, MF_STRING, MENU_SYNC as usize, &HSTRING::from(SYNC_LABEL))?;
             AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
             AppendMenuW(menu, MF_STRING, MENU_TOGGLE as usize, &HSTRING::from("中／英切換（Shift）"))?;
             let owner = candwin::owner();
@@ -160,6 +167,7 @@ impl ITfLangBarItemButton_Impl for LangBarButton_Impl {
                 &utf16(TONE_DIGITS_LABEL),
                 std::ptr::null_mut(),
             )?;
+            menu.AddMenuItem(MENU_SYNC, 0, HBITMAP::default(), HBITMAP::default(), &utf16(SYNC_LABEL), std::ptr::null_mut())?;
             menu.AddMenuItem(0, TF_LBMENUF_SEPARATOR, HBITMAP::default(), HBITMAP::default(), &[], std::ptr::null_mut())?;
             for (i, (id, name)) in SCHEMES.iter().enumerate() {
                 let flags = if *id == current { TF_LBMENUF_CHECKED } else { 0 };

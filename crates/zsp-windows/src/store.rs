@@ -133,6 +133,20 @@ impl Store {
         }
     }
 
+    /// Merge synced words into the live dictionary and save. True if anything changed.
+    pub fn absorb(&mut self, synced: &UserDict) -> bool {
+        if self.engine.user.covers(synced) {
+            return false;
+        }
+        self.engine.user.merge(synced);
+        self.save_user();
+        true
+    }
+
+    pub fn user_dir(&self) -> &Path {
+        &self.user_dir
+    }
+
     fn write(&self, path: &Path, text: &str) -> bool {
         // write then rename so another process never reads half a file
         let tmp = path.with_extension("tmp");
