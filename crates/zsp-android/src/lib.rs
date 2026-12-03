@@ -9,6 +9,7 @@ use zsp_core::{Bigram, Dictionary, Drill, Engine, Press, Scheme, SchemeConfig, S
 
 #[cfg(target_os = "android")]
 mod jni_api;
+pub mod sync;
 
 pub const DEFAULT_SCHEME: &str = "ziranma";
 
