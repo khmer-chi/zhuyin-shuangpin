@@ -1,5 +1,8 @@
 #!/bin/sh
 # Build the Android debug APK: Rust core (cargo-ndk) → jniLibs, dictionaries → assets, Gradle.
+#   android/build.sh            debug APK
+#   ZSP_VERSION_CODE=2 android/build.sh --release   Play upload bundle (.aab), signed with the upload key
+#                               in secrets/android-upload.properties
 # Needs: rustup targets aarch64-linux-android x86_64-linux-android, cargo-ndk, Android SDK + NDK.
 # Run from anywhere: android/build.sh
 set -eu
@@ -26,8 +29,18 @@ mkdir -p "$HERE/app/src/main/assets"
 cp "$DATA/dict.bin" "$DATA/lm.bin" "$HERE/app/src/main/assets/"
 cp "$ROOT/site/public/data/practice.json" "$HERE/app/src/main/assets/"
 
-echo "== APK"
 [ -f "$HERE/local.properties" ] || echo "sdk.dir=$SDK" > "$HERE/local.properties"
 cd "$HERE"
-./gradlew assembleDebug
-echo "APK: $HERE/app/build/outputs/apk/debug/app-debug.apk"
+if [ "${1:-}" = --release ]; then
+  echo "== bundle (release)"
+  if [ ! -f "$ROOT/secrets/android-upload.properties" ]; then
+    echo "error: secrets/android-upload.properties is missing (the Play upload key; see README)." >&2
+    exit 1
+  fi
+  ./gradlew bundleRelease
+  echo "AAB: $HERE/app/build/outputs/bundle/release/app-release.aab"
+else
+  echo "== APK"
+  ./gradlew assembleDebug
+  echo "APK: $HERE/app/build/outputs/apk/debug/app-debug.apk"
+fi

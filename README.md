@@ -93,6 +93,14 @@ xcodebuild -exportArchive -archivePath build/ZhuyinShuangpin.xcarchive -exportOp
 
 用 Xcode 裡登入的帳號持有人身分簽名（「App 管理」權限的 API 金鑰不能用雲端發佈憑證）。App Store Connect 上的 App：注音雙拼（SKU zhuyin-shuangpin-ios，主要語言繁體中文）。
 
+## Android 上傳 Google Play
+
+```
+ZSP_VERSION_CODE=<每次加一> ./android/build.sh --release   # → android/app/build/outputs/bundle/release/app-release.aab
+```
+
+上傳金鑰在 `secrets/android-upload.jks`，密碼在 `secrets/android-upload.properties`（都不進 git，**要另外備份**；弄丟了要請 Google Play 重設上傳金鑰）。Google Play 用自己的應用程式簽署金鑰重新簽名，所以 Google 登入的 Android OAuth 用戶端要加上 Play Console「應用程式完整性」裡那把金鑰的 SHA-1。Play Console：開發者帳戶 sheepskinwolf（個人），App「注音雙拼」，套件 `im.taiwan.zhuyin`。
+
 ## 加密同步（伺服器已上線；iPhone、Android、Mac、Windows 已接上）
 
 學過的詞可以在多台裝置間同步，伺服器只看得到加密過的資料。

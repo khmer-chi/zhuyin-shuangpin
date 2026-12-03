@@ -1,5 +1,13 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
+}
+
+// Upload key for Google Play (secrets/android-upload.properties, gitignored; see README).
+// Play re-signs with its own app signing key, so this only proves uploads come from us.
+val uploadProps = Properties().apply {
+    rootProject.file("../secrets/android-upload.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
 
 android {
@@ -10,14 +18,27 @@ android {
         applicationId = "im.taiwan.zhuyin"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
+        // Play needs a new versionCode for every upload: ZSP_VERSION_CODE=… ./android/build.sh --release
+        versionCode = (System.getenv("ZSP_VERSION_CODE") ?: "1").toInt()
         versionName = "0.1.0"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+    }
+
+    signingConfigs {
+        if (uploadProps.getProperty("storeFile") != null) {
+            create("upload") {
+                storeFile = file(uploadProps.getProperty("storeFile"))
+                storePassword = uploadProps.getProperty("storePassword")
+                keyAlias = uploadProps.getProperty("keyAlias")
+                keyPassword = uploadProps.getProperty("keyPassword")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("upload")
         }
     }
 
