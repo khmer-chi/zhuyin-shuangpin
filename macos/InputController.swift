@@ -19,7 +19,7 @@ private func take(_ p: UnsafeMutablePointer<CChar>?) -> String? {
 /// English mode (toggled by a single Shift tap); shared by every client.
 private var englishMode = false
 
-/// Menu setting: a single Shift tap switches 中／英 (on by default). Off = only Caps Lock.
+/// Menu setting: a single Shift tap switches 中／英 (on by default). Off = Shift does nothing; Caps Lock still types capitals.
 private let shiftToggleKey = "shiftTogglesEnglish"
 private var shiftToggles: Bool {
     get { UserDefaults.standard.object(forKey: shiftToggleKey) as? Bool ?? true }
@@ -132,22 +132,15 @@ class ZSPInputController: IMKInputController {
                 shiftTap = false
             }
             if flags.contains(.capsLock) && composing { commit(client) }
-            if event.keyCode == 57 {  // Caps Lock: same 中／英 badge as a Shift tap
-                ModeBadge.shared.show(english: flags.contains(.capsLock) || englishMode, client: client)
-            }
             return false
         }
         guard event.type == .keyDown else { return false }
         shiftTap = false
 
-        // Caps Lock: English, lowercase unless Shift is held.
+        // Caps Lock works as macOS's own: the key goes to the app, so letters come out in capitals.
         if flags.contains(.capsLock) {
             if composing { commit(client) }
-            guard !flags.contains(.command), !flags.contains(.control), !flags.contains(.option),
-                  let raw = event.charactersIgnoringModifiers, raw.count == 1,
-                  raw.unicodeScalars.allSatisfy({ CharacterSet.letters.contains($0) && $0.isASCII }) else { return false }
-            insert(flags.contains(.shift) ? raw.uppercased() : raw.lowercased(), client)
-            return true
+            return false
         }
 
         if englishMode { return false }
@@ -340,7 +333,7 @@ class ZSPInputController: IMKInputController {
         tones.target = self
         tones.state = zsp_tone_digits() != 0 ? .on : .off
         menu.addItem(tones)
-        let shift = NSMenuItem(title: "單按 Shift 切換中英（關掉就只用 Caps Lock）", action: #selector(toggleShiftSwitch(_:)), keyEquivalent: "")
+        let shift = NSMenuItem(title: "單按 Shift 切換中英", action: #selector(toggleShiftSwitch(_:)), keyEquivalent: "")
         shift.target = self
         shift.state = shiftToggles ? .on : .off
         menu.addItem(shift)
