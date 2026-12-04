@@ -543,7 +543,7 @@ mod tests {
     fn types_and_commits_with_space() {
         let (mut e, mut c) = (engine(), Controller::new());
         typ(&mut c, &mut e, "vswf");
-        assert_eq!(c.preedit(&e), "中文");
+        assert_eq!(c.preedit(&e), "ㄓㄨㄥ ㄨㄣ");
         assert!(!c.page_candidates().is_empty());
         let o = c.key_down(&mut e, Key::Space, NONE);
         assert_eq!((o.eaten, o.commit.as_str()), (true, "中文"));
@@ -558,7 +558,7 @@ mod tests {
         typ(&mut c, &mut e, "vs");
         let o = c.key_down(&mut e, Key::Digit(4), SHIFT);
         assert!(o.eaten && o.commit.is_empty());
-        assert_eq!(c.preedit(&e), "重");
+        assert_eq!(c.preedit(&e), "ㄓㄨㄥˋ");
         let o = c.key_down(&mut e, Key::Digit(1), NONE);
         assert_eq!(o.commit, "重");
         assert!(o.learned);
@@ -633,7 +633,7 @@ mod tests {
         assert_eq!(c.key_down(&mut e, Key::Enter, SHIFT).commit, "vswf");
         typ(&mut c, &mut e, "vswf");
         c.key_down(&mut e, Key::Backspace, NONE);
-        assert_eq!(c.preedit(&e), "中");
+        assert_eq!(c.preedit(&e), "ㄓㄨㄥ");
         c.key_down(&mut e, Key::Escape, NONE);
         assert!(!c.is_composing());
         typ(&mut c, &mut e, "vs");
@@ -712,7 +712,7 @@ mod tests {
         // plain 4 is the tone: 重
         let o = c.key_down(&mut e, Key::Digit(4), NONE);
         assert!(o.eaten && o.commit.is_empty());
-        assert_eq!(c.preedit(&e), "重");
+        assert_eq!(c.preedit(&e), "ㄓㄨㄥˋ");
         // a second tone is not possible: commit, then the digit
         assert_eq!(c.key_down(&mut e, Key::Digit(3), NONE).commit, "重3");
         // Shift + digit picks

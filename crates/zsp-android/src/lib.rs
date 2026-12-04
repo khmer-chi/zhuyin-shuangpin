@@ -247,7 +247,7 @@ mod tests {
         for k in "vswf".chars() {
             assert!(ime.input(k));
         }
-        assert_eq!(ime.preedit(), "中文");
+        assert_eq!(ime.preedit(), "ㄓㄨㄥ ㄨㄣ");
         assert_eq!(ime.commit(), "中文");
         assert!(dir.join("user.json").exists());
     }

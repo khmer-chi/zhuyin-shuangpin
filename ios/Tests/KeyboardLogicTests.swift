@@ -26,7 +26,8 @@ final class KeyboardLogicTests: XCTestCase {
         let logic = KeyboardLogic()
         logic.host = host
         type("vswf", into: logic)
-        XCTAssertEqual(host.marked, "中文")
+        XCTAssertEqual(host.marked, "ㄓㄨㄥ ㄨㄣ")       // Zhuyin until a word is chosen
+        XCTAssertEqual(logic.candidates.first, "中文")   // the sentence Space would send
         XCTAssertFalse(logic.candidates.isEmpty)
         logic.tap(.space)
         XCTAssertEqual(host.text, "中文")
@@ -40,7 +41,7 @@ final class KeyboardLogicTests: XCTestCase {
         let logic = KeyboardLogic()
         logic.host = host
         type("5j/ jp6", into: logic)    // ㄓㄨㄥ（一聲）ㄨㄣˊ
-        XCTAssertEqual(host.marked, "中文")
+        XCTAssertEqual(host.marked, "ㄓㄨㄥ ㄨㄣˊ")
         logic.tap(.space)               // the last syllable has a tone: space sends
         XCTAssertEqual(host.text, "中文")
         XCTAssertNotNil(SchemeLabels.labels(for: "zhuyin")["6"], "tone keys are labelled")
@@ -56,9 +57,10 @@ final class KeyboardLogicTests: XCTestCase {
         XCTAssertEqual(host.text, "中")
         logic.tap(.backspace)           // nothing composing: deletes from the document
         XCTAssertEqual(host.text, "")
-        type("vsw", into: logic)        // 中 + dangling ㄨ
+        type("vsw", into: logic)        // ㄓㄨㄥ + dangling ㄨ
+        XCTAssertEqual(host.marked, "ㄓㄨㄥ ㄨ")
         logic.tap(.backspace)
-        XCTAssertEqual(host.marked, "中")
+        XCTAssertEqual(host.marked, "ㄓㄨㄥ")
     }
 
     func testEnglishModeAndPunctuation() {
