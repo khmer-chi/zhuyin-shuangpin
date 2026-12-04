@@ -1,4 +1,26 @@
-- 鍵盤：設定 → 一般 → 鍵盤 → 鍵盤 → 新增鍵盤 → 注音雙拼。「完整取用」是選用的：鍵盤本身不連網路，打開只是讓 App 透過 App Group 讀到鍵盤學的詞，以便同步。
-- App 不登入也能完整使用（練習、鍵盤設定）。同步方案要用 Apple 或 Google 登入，登入後才能購買。
-- 訂閱：「同步」分頁 → 登入 → 方案。測試請用沙盒帳號。
-- 同步是端對端加密：伺服器只存加密資料。帳號可在 App 內刪除（同步 → 刪除帳號）。
+SCREEN RECORDING
+Recorded on a physical iPhone running the latest iOS; attached to this submission (and to our reply in App Review). It shows: launching the app, the Practice tab, adding the keyboard in Settings, typing with it, signing in with Apple for sync, the subscription paywall and a sandbox purchase, syncing, and deleting the account.
+
+1. PURPOSE AND AUDIENCE
+注音雙拼 (Zhuyin Shuangpin) is a Chinese keyboard for people in Taiwan who type with Zhuyin (Bopomofo). Ordinary Zhuyin typing needs 3–4 key presses per character; this keyboard needs exactly two (initial + final), while still showing Zhuyin on the keys and in the composition, so users do not have to learn Pinyin. The app teaches the layouts with a built-in typing practice, and an optional paid plan syncs the words the keyboard has learned between the user's devices (iPhone, Mac, Android, Windows), end-to-end encrypted.
+
+2. HOW TO USE THE MAIN FEATURES (no login needed)
+- Practice: open the app, "練習" (Practice) tab. Works without adding the keyboard.
+- Layouts: "鍵位" tab, pick one of five layouts. "試打" (Try) tab: type with the chosen layout inside the app.
+- Keyboard ("開始使用" tab shows these steps): Settings > General > Keyboard > Keyboards > Add New Keyboard > 注音雙拼. Switch to it with the globe key in any text field. "Allow Full Access" is optional: the keyboard never uses the network; Full Access only lets the app read the learned words through the App Group so they can be synced.
+- Sync (paid): "關於" (About) tab > 同步學過的詞 (Sync learned words) > Sign in with Apple (or Google) > choose a plan > buy with a sandbox account. After purchase the device creates an encryption key and syncs. A second device joins via iCloud Keychain or by scanning a QR code.
+- Account deletion: 關於 > 同步學過的詞 > 刪除帳號和雲端資料 (Delete account and cloud data). Deletes the account and all stored data on our server.
+No demo account is needed: any Apple ID works with Sign in with Apple.
+
+3. EXTERNAL SERVICES
+- Sign in with Apple and Google Sign-In (authentication for sync only)
+- StoreKit 2 / App Store (auto-renewable subscriptions im.taiwan.zhuyin.sync.yearly and .monthly)
+- Our own sync server at sync.zhuyin.taiwan.im on Cloudflare Workers + D1 (stores only encrypted data; receives App Store Server Notifications)
+- iCloud Keychain (moves the user's encryption key to their other devices)
+No analytics, ads, tracking or AI services. Typing, candidate selection and learning run entirely on the device.
+
+4. REGIONAL DIFFERENCES
+None. The app works the same in all regions. It is designed for Traditional Chinese (Taiwan) users.
+
+5. REGULATED INDUSTRY / THIRD-PARTY MATERIAL
+Not a regulated industry. The pronunciation data comes from McBopomofo (MIT license); word frequencies from the National Academy for Educational Research word frequency list (CC BY); the language model from libchewing-data (CC BY 4.0). No other third-party protected material.

@@ -18,7 +18,7 @@
     // "1"：同步（上傳／下載詞庫）要有效的訂閱，沒有就回 402。現在的測試者還在用，先關著。
     // 訂閱相關的祕密（wrangler secret put）：GOOGLE_PLAY_SERVICE_ACCOUNT（Play 服務帳戶 JSON 金鑰）、
     // GOOGLE_RTDN_TOKEN（Pub/Sub 推送網址的 ?token=，可不設）。見 README「同步方案（訂閱）」。
-    "REQUIRE_SUBSCRIPTION": "0"
+    "REQUIRE_SUBSCRIPTION": "1"
   },
   "routes": [{ "pattern": "sync.zhuyin.taiwan.im", "custom_domain": true }],
   "workers_dev": false
