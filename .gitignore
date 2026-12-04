@@ -20,3 +20,6 @@ fastlane/metadata/review_information/*
 !fastlane/metadata/review_information/notes.txt
 fastlane/report.xml
 fastlane/README.md
+
+# Mac installer served by the site (built by macos/package.sh, copied in before deploy)
+/site/public/download/*.pkg
