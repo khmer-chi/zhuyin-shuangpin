@@ -14,7 +14,10 @@ import android.view.MotionEvent
 import android.view.View
 
 /** What a key does. */
-enum class Kind { CHAR, TEXT, DEL, ENTER, SPACE, MODE, SYMBOLS, LETTERS, GLOBE, TONE }
+enum class Kind { CHAR, TEXT, DEL, ENTER, SPACE, MODE, SYMBOLS, LETTERS, GLOBE, TONE, SHIFT }
+
+/** English shift: off, the next letter only, or caps lock (double tap) */
+enum class Shift { OFF, ONCE, LOCK }
 
 /** One key: [value] is the letter for CHAR and the text to type for TEXT. */
 data class KeyDef(val kind: Kind, val value: String = "", val label: String = value, val weight: Float = 1f)
@@ -51,6 +54,8 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
         set(v) { field = v; relayout() }
     var symbols = false
         set(v) { field = v; relayout() }
+    var shift = Shift.OFF
+        set(v) { if (v != field) { field = v; invalidate() } }
     /** show the ˉ ˊ ˇ ˋ ˙ row (schemes whose tones are on 1–5) */
     var showTones = true
         set(v) { field = v; relayout() }
@@ -127,16 +132,29 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
         out += chars("qwertyuiop")
         out += chars("asdfghjkl" + if (!english && ";" in used) ";" else "")
         val tail = if (english) "" else listOf(",", ".", "/").filter { it in used }.joinToString("")
-        out += listOf(KeyDef(Kind.MODE, label = if (english) "英" else "中", weight = 1.4f)) +
+        if (english) {
+            // shift where phones have it; 中/英 moves to the bottom row
+            out += listOf(KeyDef(Kind.SHIFT, label = "⇧", weight = 1.4f)) +
+                chars("zxcvbnm") + KeyDef(Kind.DEL, label = "⌫", weight = 1.4f)
+            out += listOf(
+                KeyDef(Kind.SYMBOLS, label = "?123", weight = 1.4f),
+                KeyDef(Kind.GLOBE, label = "🌐", weight = 1f),
+                KeyDef(Kind.MODE, label = "英", weight = 1f),
+                KeyDef(Kind.TEXT, ","),
+                KeyDef(Kind.SPACE, label = "space", weight = 3f),
+                KeyDef(Kind.TEXT, "."),
+                KeyDef(Kind.ENTER, label = "⏎", weight = 1.6f),
+            )
+            return out
+        }
+        out += listOf(KeyDef(Kind.MODE, label = "中", weight = 1.4f)) +
             chars("zxcvbnm$tail") + KeyDef(Kind.DEL, label = "⌫", weight = 1.4f)
-        val comma = if (english) "," else "，"
-        val period = if (english) "." else "。"
         out += listOf(
             KeyDef(Kind.SYMBOLS, label = "?123", weight = 1.4f),
             KeyDef(Kind.GLOBE, label = "🌐", weight = 1f),
-            KeyDef(Kind.TEXT, comma),
-            KeyDef(Kind.SPACE, label = if (english) "space" else "空白", weight = 4f),
-            KeyDef(Kind.TEXT, period),
+            KeyDef(Kind.TEXT, "，"),
+            KeyDef(Kind.SPACE, label = "空白", weight = 4f),
+            KeyDef(Kind.TEXT, "。"),
             KeyDef(Kind.ENTER, label = "⏎", weight = 1.6f),
         )
         return out
@@ -195,6 +213,7 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
             k.kind == Kind.CHAR && k.value == wrongKey -> p.wrong
             k.kind == Kind.CHAR && k.value == hintKey -> p.right
             pressed === k -> p.keyDown
+            k.kind == Kind.SHIFT && shift != Shift.OFF -> p.key
             k.kind == Kind.CHAR || k.kind == Kind.TEXT || k.kind == Kind.SPACE -> p.key
             else -> p.keyFn
         }
@@ -203,20 +222,29 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
         val cx = r.centerX()
         val lab = if (k.kind == Kind.CHAR && !english) labels[k.value] else null
         if (lab == null) {
-            text.color = if (k.kind == Kind.TONE && !composing) p.muted else p.ink
+            val label = when {
+                k.kind == Kind.SHIFT -> if (shift == Shift.LOCK) "⇪" else "⇧"
+                k.kind == Kind.CHAR && english && shift != Shift.OFF -> k.label.uppercase()
+                else -> k.label
+            }
+            text.color = when {
+                k.kind == Kind.TONE && !composing -> p.muted
+                k.kind == Kind.SHIFT && shift == Shift.LOCK -> p.initial
+                else -> p.ink
+            }
             text.typeface = Typeface.DEFAULT
             text.textSize = when {
                 k.kind == Kind.CHAR || k.kind == Kind.TONE -> 21 * sp
-                k.label.length > 2 -> 14 * sp
+                label.length > 2 -> 14 * sp
                 else -> 19 * sp
             }
             if (k.kind == Kind.TONE) {
                 // tone marks sit high in the glyph box: centre their ink, not the line
                 text.textSize = 28 * sp
-                text.getTextBounds(k.label, 0, k.label.length, bounds)
-                c.drawText(k.label, cx, r.centerY() - bounds.exactCenterY(), text)
+                text.getTextBounds(label, 0, label.length, bounds)
+                c.drawText(label, cx, r.centerY() - bounds.exactCenterY(), text)
             } else {
-                c.drawText(k.label, cx, r.centerY() + text.textSize * 0.35f, text)
+                c.drawText(label, cx, r.centerY() + text.textSize * 0.35f, text)
             }
             return
         }

@@ -34,6 +34,8 @@ class ZhuyinImeService : InputMethodService() {
     private lateinit var nextWord: TextView
     private var candidates: List<String> = emptyList()
     private var english = false
+    /** when shift was last tapped, to turn a quick second tap into caps lock */
+    private var lastShiftTap = 0L
     /** the scheme puts Zhuyin symbols on the digits and , . / ; - (注音 / 大千式) */
     private var digitLayout = false
     /** key-up events to swallow because we handled their key-down */
@@ -159,6 +161,16 @@ class ZhuyinImeService : InputMethodService() {
                 commitComposition()
                 english = !english
                 keyboard.english = english
+                keyboard.shift = Shift.OFF
+            }
+            Kind.SHIFT -> {
+                val now = android.os.SystemClock.uptimeMillis()
+                keyboard.shift = when {
+                    keyboard.shift == Shift.ONCE && now - lastShiftTap < 400 -> Shift.LOCK
+                    keyboard.shift == Shift.OFF -> Shift.ONCE
+                    else -> Shift.OFF
+                }
+                lastShiftTap = now
             }
             Kind.SYMBOLS -> keyboard.symbols = true
             Kind.LETTERS -> keyboard.symbols = false
@@ -170,7 +182,8 @@ class ZhuyinImeService : InputMethodService() {
 
     private fun typeChar(c: Char) {
         if (english) {
-            commit(c.toString())
+            commit(if (keyboard.shift != Shift.OFF) c.uppercaseChar().toString() else c.toString())
+            if (keyboard.shift == Shift.ONCE) keyboard.shift = Shift.OFF
         } else if (Native.input(c.code)) {
             refresh()
         } else if (!Native.isComposing() && !c.isLetter()) {
