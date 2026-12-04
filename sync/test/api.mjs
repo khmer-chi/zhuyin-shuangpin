@@ -292,6 +292,21 @@ try {
   assert.equal((await call("GET", `/v1/pair/${id}`, { token: a })).status, 404, "read once");
 }
 
+// ---- Android tester sign-up: a plain form post, answered with a redirect back to the site ----
+{
+  const signup = (fields) =>
+    fetch(BASE + "/v1/testers", { method: "POST", body: new URLSearchParams(fields), redirect: "manual" });
+  let r = await signup({ email: ` Tester-${run}@Gmail.com `, website: "" });
+  assert.equal(r.status, 303);
+  assert.equal(r.headers.get("location"), "https://zhuyin.taiwan.im/android-thanks");
+  r = await signup({ email: `tester-${run}@gmail.com` });
+  assert.equal(r.headers.get("location"), "https://zhuyin.taiwan.im/android-thanks", "again: fine, stored once");
+  r = await signup({ email: "not an email" });
+  assert.equal(r.headers.get("location"), "https://zhuyin.taiwan.im/android-thanks?bad=1");
+  r = await signup({ email: `bot-${run}@gmail.com`, website: "http://spam" });
+  assert.equal(r.headers.get("location"), "https://zhuyin.taiwan.im/android-thanks", "honeypot: looks fine, not stored");
+}
+
 // the dev grant exists only with DEV_LOGIN (the production check is that it 404s without it)
 assert.equal((await call("POST", "/v1/purchase/dev", { token: await fresh() })).status, 200);
 

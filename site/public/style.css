@@ -61,6 +61,11 @@ kbd, .kbd { font-family: var(--mono); font-size: .86em; display: inline-block; m
 .btn:hover { color: var(--bg); opacity: .9; }
 .btn.ghost { background: transparent; color: var(--ink); }
 .btn.ghost:hover { color: var(--accent); border-color: var(--accent); }
+.signup { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+.signup input[type=email] { flex: 1 1 200px; min-width: 0; padding: 10px 14px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink); font: inherit; }
+.signup .hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
+.fine { font-size: 13px; color: var(--muted); }
 .tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
 .tag.live { border-color: var(--ok); color: var(--ok); }
 

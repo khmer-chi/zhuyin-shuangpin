@@ -20,6 +20,9 @@
 //   POST   /v1/purchase/google       {productId, purchaseToken}  → like /v1/me
 //   POST   /v1/notifications/apple   App Store Server Notifications V2 ({signedPayload})
 //   POST   /v1/notifications/google  Play Real-time Developer Notifications (Pub/Sub push)
+//
+// Android closed test sign-up, from the site's plain HTML form (no script, no CORS):
+//   POST   /v1/testers   form email=…  → 303 to zhuyin.taiwan.im/android-thanks (or /android-thanks?bad=1)
 // With REQUIRE_SUBSCRIPTION="1", GET/PUT /v1/dict answer 402 without an active subscription.
 // Login, logout, /v1/me, purchases and account deletion never need one.
 
@@ -100,6 +103,8 @@ async function route(req: Request, env: Env): Promise<Response> {
     }
     case "POST /v1/pair":
       return pairOpen(await auth(req, env), req, env);
+    case "POST /v1/testers":
+      return testerSignup(req, env);
     case "GET /":
       return json({ service: "zhuyin-sync", ok: true });
   }
@@ -107,6 +112,21 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pair && req.method === "PUT") return pairSend(await auth(req, env), pair[1], req, env);
   if (pair && req.method === "GET") return pairPoll(await auth(req, env), pair[1], env);
   throw new HttpError(404, "not found");
+}
+
+// ---- Android closed test sign-up ----
+
+const SITE = "https://zhuyin.taiwan.im";
+
+async function testerSignup(req: Request, env: Env): Promise<Response> {
+  const form = await req.formData().catch(() => null);
+  const email = String(form?.get("email") ?? "").trim().toLowerCase();
+  const back = (q = "") => Response.redirect(`${SITE}/android-thanks${q}`, 303);
+  if (String(form?.get("website") ?? "") !== "") return back(); // honeypot: bots fill every field
+  // a Google account address: Play matches testers by it
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return back("?bad=1");
+  await env.DB.prepare("INSERT OR IGNORE INTO testers (email, created) VALUES (?, ?)").bind(email, Date.now()).run();
+  return back();
 }
 
 // ---- pairing: the recovery code, end-to-end encrypted, from one device to another ----
