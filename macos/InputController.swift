@@ -19,6 +19,65 @@ private func take(_ p: UnsafeMutablePointer<CChar>?) -> String? {
 /// English mode (toggled by a single Shift tap); shared by every client.
 private var englishMode = false
 
+/// Menu setting: a single Shift tap switches 中／英 (on by default). Off = only Caps Lock.
+private let shiftToggleKey = "shiftTogglesEnglish"
+private var shiftToggles: Bool {
+    get { UserDefaults.standard.object(forKey: shiftToggleKey) as? Bool ?? true }
+    set { UserDefaults.standard.set(newValue, forKey: shiftToggleKey) }
+}
+
+/// A Shift held longer than this is not a tap (pressed, then the user changed their mind).
+private let shiftTapMaxSeconds: TimeInterval = 0.4
+
+/// Shows 中 or 英 next to the text cursor for a moment after a switch.
+private final class ModeBadge {
+    static let shared = ModeBadge()
+    private let panel: NSPanel
+    private let label = NSTextField(labelWithString: "")
+    private var hideWork: DispatchWorkItem?
+
+    private init() {
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 34, height: 30),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        panel.level = .popUpMenu
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.ignoresMouseEvents = true
+        panel.hasShadow = true
+        let box = NSView(frame: panel.contentLayoutRect)
+        box.wantsLayer = true
+        box.layer?.cornerRadius = 7
+        box.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.95).cgColor
+        box.layer?.borderColor = NSColor.separatorColor.cgColor
+        box.layer?.borderWidth = 1
+        label.font = .systemFont(ofSize: 17, weight: .semibold)
+        label.alignment = .center
+        label.frame = NSRect(x: 0, y: 4, width: 34, height: 22)
+        box.addSubview(label)
+        panel.contentView = box
+    }
+
+    func show(english: Bool, client: IMKTextInput) {
+        label.stringValue = english ? "英" : "中"
+        label.textColor = english ? .secondaryLabelColor : NSColor(red: 0.78, green: 0.25, blue: 0.17, alpha: 1)
+        var caret = NSRect.zero
+        client.attributes(forCharacterIndex: 0, lineHeightRectangle: &caret)
+        let origin = caret == .zero
+            ? NSEvent.mouseLocation
+            : NSPoint(x: caret.minX, y: caret.minY - panel.frame.height - 4)
+        panel.setFrameOrigin(origin)
+        panel.alphaValue = 1
+        panel.orderFrontRegardless()
+        hideWork?.cancel()
+        let work = DispatchWorkItem { [panel] in
+            NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; panel.animator().alphaValue = 0 },
+                                                 completionHandler: { panel.orderOut(nil) })
+        }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.9, execute: work)
+    }
+}
+
 @objc(ZSPInputController)
 class ZSPInputController: IMKInputController {
     private let session = zsp_session_new()
@@ -28,8 +87,9 @@ class ZSPInputController: IMKInputController {
     private var allCandidates: [String] = []
     private var page = 0
     private let pageSize = 9
-    /// Shift is down and no other key has been pressed since: releasing it is a tap.
+    /// Shift is down and no other key (or mouse click) came since: releasing it is a tap.
     private var shiftTap = false
+    private var shiftDownAt = Date.distantPast
     /// The user moved the candidate highlight with ↑/↓, so Space picks it.
     private var movedSelection = false
 
@@ -38,22 +98,33 @@ class ZSPInputController: IMKInputController {
     private var composing: Bool { zsp_session_is_composing(session) != 0 }
 
     override func recognizedEvents(_ sender: Any!) -> Int {
-        Int(NSEvent.EventTypeMask.keyDown.rawValue | NSEvent.EventTypeMask.flagsChanged.rawValue)
+        // mouse buttons too, only so that Shift + click is not taken for a Shift tap
+        Int(NSEvent.EventTypeMask.keyDown.rawValue | NSEvent.EventTypeMask.flagsChanged.rawValue
+            | NSEvent.EventTypeMask.leftMouseDown.rawValue | NSEvent.EventTypeMask.rightMouseDown.rawValue
+            | NSEvent.EventTypeMask.otherMouseDown.rawValue)
     }
 
     override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
         guard let event, let client = sender as? IMKTextInput else { return false }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
 
+        if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) {
+            shiftTap = false
+            return false
+        }
         if event.type == .flagsChanged {
             let modifiers = flags.subtracting([.capsLock, .numericPad, .function])
             if event.keyCode == 56 || event.keyCode == 60 {  // left / right Shift
                 if modifiers == .shift {
-                    shiftTap = true  // pressed alone
+                    shiftTap = shiftToggles  // pressed alone
+                    shiftDownAt = Date()
                 } else if modifiers.isEmpty && shiftTap {
-                    shiftTap = false  // released with nothing in between: toggle
-                    englishMode.toggle()
-                    if englishMode && composing { commit(client) }
+                    shiftTap = false  // released quickly with nothing in between: toggle
+                    if Date().timeIntervalSince(shiftDownAt) <= shiftTapMaxSeconds {
+                        englishMode.toggle()
+                        if englishMode && composing { commit(client) }
+                        ModeBadge.shared.show(english: englishMode, client: client)
+                    }
                 } else {
                     shiftTap = false
                 }
@@ -61,6 +132,9 @@ class ZSPInputController: IMKInputController {
                 shiftTap = false
             }
             if flags.contains(.capsLock) && composing { commit(client) }
+            if event.keyCode == 57 {  // Caps Lock: same 中／英 badge as a Shift tap
+                ModeBadge.shared.show(english: flags.contains(.capsLock) || englishMode, client: client)
+            }
             return false
         }
         guard event.type == .keyDown else { return false }
@@ -266,6 +340,10 @@ class ZSPInputController: IMKInputController {
         tones.target = self
         tones.state = zsp_tone_digits() != 0 ? .on : .off
         menu.addItem(tones)
+        let shift = NSMenuItem(title: "單按 Shift 切換中英（關掉就只用 Caps Lock）", action: #selector(toggleShiftSwitch(_:)), keyEquivalent: "")
+        shift.target = self
+        shift.state = shiftToggles ? .on : .off
+        menu.addItem(shift)
         menu.addItem(.separator())
         let sync = NSMenuItem(title: "同步…", action: #selector(openSync(_:)), keyEquivalent: "")
         sync.target = self
@@ -291,6 +369,11 @@ class ZSPInputController: IMKInputController {
 
     @objc func toggleToneDigits(_ sender: Any?) {
         zsp_set_tone_digits(zsp_tone_digits() != 0 ? 0 : 1)
+    }
+
+    @objc func toggleShiftSwitch(_ sender: Any?) {
+        shiftToggles.toggle()
+        if !shiftToggles { englishMode = false }  // don't leave it stuck in English
     }
 
     @objc func openSync(_ sender: Any?) {
