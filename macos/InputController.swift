@@ -19,10 +19,10 @@ private func take(_ p: UnsafeMutablePointer<CChar>?) -> String? {
 /// English mode (toggled by a single Shift tap); shared by every client.
 private var englishMode = false
 
-/// Menu setting: a single Shift tap switches 中／英 (on by default). Off = Shift does nothing; Caps Lock still types capitals.
+/// Menu setting: a single Shift tap switches 中／英 (off by default). Off = Shift does nothing; Caps Lock still types capitals.
 private let shiftToggleKey = "shiftTogglesEnglish"
 private var shiftToggles: Bool {
-    get { UserDefaults.standard.object(forKey: shiftToggleKey) as? Bool ?? true }
+    get { UserDefaults.standard.object(forKey: shiftToggleKey) as? Bool ?? false }
     set { UserDefaults.standard.set(newValue, forKey: shiftToggleKey) }
 }
 
