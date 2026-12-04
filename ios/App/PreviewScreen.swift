@@ -25,7 +25,7 @@ struct PreviewScreen: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("在下面的鍵盤上打字試試：每個字兩鍵，點候選字選字，空白送出。")
+                    Text("在下面的鍵盤上打字試試：每個字兩鍵，打字時顯示注音，第一個候選字是整句，空白送出。詞庫沒有的詞，一個字一個字選，下次就會記成詞。")
                         .font(.footnote).foregroundStyle(.secondary)
                     (Text(host.committed)
                         + Text(host.marked).underline().foregroundColor(Color(Palette.initial)))

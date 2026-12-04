@@ -285,6 +285,13 @@ class ZhuyinImeService : InputMethodService() {
                 setTextColor(if (i == 0) p.initial else p.ink)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
                 setPadding((14 * dp).toInt(), (6 * dp).toInt(), (14 * dp).toInt(), (6 * dp).toInt())
+                // a long sentence (the first candidate) keeps the other words in view: its
+                // beginning gives way, the end just typed stays
+                isSingleLine = true
+                if (i == 0) {
+                    maxWidth = (resources.displayMetrics.widthPixels * 0.6).toInt()
+                    ellipsize = android.text.TextUtils.TruncateAt.START
+                }
                 setOnClickListener { pick(i) }
                 // long press: forget a wrongly learned word (Option + digit on a computer)
                 setOnLongClickListener {

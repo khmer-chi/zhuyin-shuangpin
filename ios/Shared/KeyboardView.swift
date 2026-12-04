@@ -306,7 +306,13 @@ final class KeyboardView: UIView {
             cfg.attributedTitle = title
             cfg.baseForegroundColor = i == 0 ? Palette.initial : Palette.ink
             cfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 10)
+            // a long sentence (the first candidate) keeps the other words in view: its
+            // beginning gives way, the end just typed stays
+            cfg.titleLineBreakMode = .byTruncatingHead
             let b = UIButton(configuration: cfg)
+            if i == 0 {
+                b.widthAnchor.constraint(lessThanOrEqualToConstant: max(bounds.width, 320) * 0.6).isActive = true
+            }
             b.tag = i
             b.addTarget(self, action: #selector(candidateTap(_:)), for: .touchUpInside)
             barStack.addArrangedSubview(b)

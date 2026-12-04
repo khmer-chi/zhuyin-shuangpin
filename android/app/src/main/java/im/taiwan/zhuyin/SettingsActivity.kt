@@ -64,6 +64,7 @@ class SettingsActivity : Activity() {
         })
 
         button("練習打字") { startActivity(Intent(this, PracticeActivity::class.java)) }
+        body("打字時顯示注音，第一個候選字是整句，空白送出。詞庫沒有的詞（例如「優化」），先選「優」再選「化」，下次就會記成一個詞。")
 
         heading("1. 啟用鍵盤")
         body("設定 → 系統 → 語言與輸入設定 → 螢幕小鍵盤 → 管理鍵盤 → 開啟「注音雙拼」。\n（各家手機的選單名稱略有不同）")
