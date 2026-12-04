@@ -97,6 +97,7 @@ xcodebuild -exportArchive -archivePath build/ZhuyinShuangpin.xcarchive -exportOp
 
 ```
 ZSP_VERSION_CODE=<每次加一> ./android/build.sh --release   # → android/app/build/outputs/bundle/release/app-release.aab
+bundle exec fastlane android beta                       # 上傳到封閉測試（Alpha），版本資訊放 fastlane/metadata/android/zh-TW/changelogs/<versionCode>.txt
 ```
 
 上傳金鑰在 `secrets/android-upload.jks`，密碼在 `secrets/android-upload.properties`（都不進 git，**要另外備份**；弄丟了要請 Google Play 重設上傳金鑰）。Google Play 用自己的應用程式簽署金鑰重新簽名，所以 Google 登入的 Android OAuth 用戶端要加上 Play Console「應用程式完整性」裡那把金鑰的 SHA-1。Play Console：開發者帳戶 sheepskinwolf（個人），App「注音雙拼」，套件 `im.taiwan.zhuyin`。

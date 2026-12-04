@@ -2,6 +2,9 @@
 # App Store Connect API key: secrets/asc-api-key.json (gitignored; key id, issuer, path to the .p8).
 #   bundle exec fastlane deliver download_metadata --api_key_path secrets/asc-api-key.json  # pull the live listing
 #   bundle exec fastlane ios metadata      # push fastlane/metadata + fastlane/screenshots to App Store Connect
+# Google Play service account: secrets/play-release-sa.json (gitignored; may only release to testing tracks).
+#   ZSP_VERSION_CODE=<n> ./android/build.sh --release && bundle exec fastlane android beta
+#   release notes: fastlane/metadata/android/zh-TW/changelogs/<versionCode>.txt
 default_platform(:ios)
 
 platform :ios do
@@ -14,6 +17,22 @@ platform :ios do
       overwrite_screenshots: true,
       force: true,
       run_precheck_before_submit: false,
+    )
+  end
+end
+
+platform :android do
+  desc "Upload the release bundle to closed testing (Alpha) with its release notes; listing and images untouched"
+  lane :beta do
+    upload_to_play_store(
+      json_key: File.expand_path("../secrets/play-release-sa.json", __dir__),
+      aab: File.expand_path("../android/app/build/outputs/bundle/release/app-release.aab", __dir__),
+      track: "alpha",
+      release_status: "completed",
+      skip_upload_metadata: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true,
+      skip_upload_changelogs: false,
     )
   end
 end
