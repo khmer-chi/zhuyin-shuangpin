@@ -101,13 +101,9 @@ class ZSPInputController: IMKInputController {
             zsp_session_cancel(session)
             update(client)
             return true
-        case 36, 76:  // return commits the Chinese text; Shift+Return sends the typed letters
+        case 36, 76:  // return sends the typed letters as they are (space commits the Chinese text)
             guard composing else { return false }
-            if flags.contains(.shift) {
-                insert(take(zsp_session_commit_raw(session)) ?? "", client)
-            } else {
-                commit(client)
-            }
+            insert(take(zsp_session_commit_raw(session)) ?? "", client)
             return true
         case 49:  // space: pick the highlighted candidate after ← →, else commit the best conversion
             guard composing else { return false }

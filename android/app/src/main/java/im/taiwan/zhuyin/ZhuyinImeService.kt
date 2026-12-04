@@ -306,7 +306,11 @@ class ZhuyinImeService : InputMethodService() {
                 if (Native.input(' '.code)) refresh() else commitComposition()
                 true
             }
-            keyCode == KeyEvent.KEYCODE_ENTER && composing -> { commitComposition(); true }
+            // hardware Enter sends the typed letters as they are; Space commits the Chinese text
+            keyCode == KeyEvent.KEYCODE_ENTER && composing -> {
+                currentInputConnection?.commitText(Native.commitRaw(), 1)
+                refresh(); true
+            }
             // 注音 layout: digits and , . / ; - are symbols; Shift + digit picks
             digitLayout && !event.isShiftPressed && ch in "1234567890,./;-" && Native.input(ch.code) -> {
                 refresh(); true

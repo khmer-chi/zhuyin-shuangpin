@@ -69,7 +69,7 @@ python3 -I tools/eval_errors.py data/generated/dict.tsv eval.out              # 
 - 安裝到 `/Library/Input Methods`（所有使用者，安裝程式會要管理者密碼），只支援 Apple silicon、macOS 13 以上。安裝後自動結束舊版、登錄並啟用輸入法；若有開發版 `~/Library/Input Methods/ZhuyinShuangpin.app` 會被移除（同一個 bundle id 會互相干擾）。使用者的 `user.json`、`settings.json` 仍在 `~/Library/Application Support/ZhuyinShuangpin`。
 - App 啟動時，`Contents/Resources` 有 dict.bin 和 lm.bin 就用那份，否則（`install.sh` 的開發版）讀使用者資料夾裡的。
 
-按鍵：字母打雙拼；每個字後面可以按 Shift＋數字打聲調（1–4 一到四聲、5 輕聲，可省略）；空白或 Enter 送出整句；1–9 選字（選完會學起來）；Shift＋Enter 送出原本的英文字母；Esc 取消；Delete 刪掉最後一個字（還沒打完的字只刪一鍵）；標點自動轉全形；Shift＋字母直接打英文。
+按鍵：字母打雙拼；每個字後面可以按 Shift＋數字打聲調（1–4 一到四聲、5 輕聲，可省略）；空白送出整句；Enter 送出原本打的英文字母；1–9 選字（選完會學起來）；Esc 取消；Delete 刪掉最後一個字（還沒打完的字只刪一鍵）；標點自動轉全形；Shift＋字母直接打英文。
 
 - ← → 選上一個／下一個候選字（按空白選取），↑ ↓ 候選字翻頁。Tab／Shift＋Tab 移到句子裡的其他詞（粗底線標示），再選字換掉那個詞；連續選的字會合成詞學起來（課＋金→課金）。選單「數字鍵打聲調」打開後，數字直接打聲調、Shift＋數字選字（聲調可大幅減少選字，見下方評估）。候選第 1 個永遠是那個位置原本自動選的詞，選錯了按 1 就還原；只有送出時還留著的選字才會學。
 - 選過的字詞會排到最前面（即使上下文偏好別的字）。選錯了：在候選列表按 Option＋數字，把那個學到的字詞忘掉。
