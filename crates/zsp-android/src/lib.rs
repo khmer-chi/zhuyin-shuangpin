@@ -173,8 +173,10 @@ pub fn schemes() -> String {
         .join("\n")
 }
 
-/// Zhuyin labels per key for drawing the keyboard: "key\tinitials\tfinals" per line,
-/// labels separated by spaces (e.g. finals "ㄧㄚ ㄨㄚ"). Only keys that carry something.
+/// Zhuyin labels per key for drawing the keyboard: "key\tinitials\tfinals\tzero" per
+/// line, labels separated by spaces (e.g. finals "ㄧㄚ ㄨㄚ"); zero = the first symbols of
+/// syllables without an initial that start on this key (自然碼 w → ㄨ). Only keys that
+/// carry something.
 pub fn key_labels(id: &str) -> String {
     let Some(cfg) = zsp_core::preset(id) else { return String::new() };
     let mut keys: Vec<String> = cfg.init.values().chain(cfg.fin.values()).cloned().collect();
@@ -204,7 +206,8 @@ pub fn key_labels(id: &str) -> String {
         .map(|k| {
             let fin = pick(&cfg.fin, k);
             let fin = if fin.is_empty() { tone(k) } else { fin };
-            format!("{k}\t{}\t{fin}", pick(&cfg.init, k))
+            let zero = if digit_layout { String::new() } else { pick(&cfg.zero, k) };
+            format!("{k}\t{}\t{fin}\t{zero}", pick(&cfg.init, k))
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -228,8 +231,8 @@ mod tests {
     #[test]
     fn key_labels_mark_zhuyin_tone_keys_only() {
         let z = key_labels("zhuyin");
-        assert!(z.lines().any(|l| l == "1\tㄅ\t"), "{z}");
-        assert!(z.lines().any(|l| l == "6\t\tˊ"), "{z}");
+        assert!(z.lines().any(|l| l == "1\tㄅ\t\t"), "{z}");
+        assert!(z.lines().any(|l| l == "6\t\tˊ\t"), "{z}");
         assert!(!key_labels("ziranma").lines().any(|l| l.starts_with(|c: char| c.is_ascii_digit())));
     }
 
@@ -268,6 +271,8 @@ mod tests {
         let l = key_labels("ziranma");
         let v = l.lines().find(|x| x.starts_with("v\t")).unwrap();
         assert!(v.contains("ㄓ"), "{v}");
+        let w = l.lines().find(|x| x.starts_with("w\t")).unwrap();
+        assert!(w.ends_with("\tㄨ"), "w starts syllables without an initial: {w}");
         assert!(schemes().lines().count() >= 4);
     }
 }

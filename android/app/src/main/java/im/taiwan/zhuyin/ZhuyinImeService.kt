@@ -263,7 +263,10 @@ class ZhuyinImeService : InputMethodService() {
             nextWord.visibility = if (fStart >= 0 && fStart + fLen < pre.length) View.VISIBLE else View.GONE
         }
         candidates = if (pre.isEmpty()) emptyList() else Native.candidates(60).split('\n').filter { it.isNotEmpty() }
-        if (::keyboard.isInitialized) keyboard.composing = pre.isNotEmpty()
+        if (::keyboard.isInitialized) {
+            keyboard.composing = pre.isNotEmpty()
+            keyboard.awaitingFinal = Native.awaitingFinal()
+        }
         if (::strip.isInitialized) renderStrip()
     }
 

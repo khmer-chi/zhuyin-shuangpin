@@ -11,6 +11,8 @@ void zsp_session_free(ZspSession *s);
 int32_t zsp_session_input(ZspSession *s, uint32_t key);
 int32_t zsp_session_backspace(ZspSession *s);
 int32_t zsp_session_is_composing(const ZspSession *s);
+/** 1 when the next key is a final (a first key waits for its second). */
+int32_t zsp_session_awaiting_final(const ZspSession *s);
 void zsp_session_cancel(ZspSession *s);
 char *zsp_session_preedit(const ZspSession *s);
 char *zsp_session_candidates(const ZspSession *s, uint32_t limit);

@@ -73,6 +73,12 @@ impl Session {
         &self.keys
     }
 
+    /// True when the next key is a final: a first key was typed and waits for its
+    /// second. Keyboards show only the finals on the keys then, otherwise the initials.
+    pub fn awaiting_final(&self, engine: &Engine) -> bool {
+        self.symbols.is_none() && self.parse(engine).1.is_some()
+    }
+
     /// Complete syllables plus a dangling first key, if any.
     fn parse(&self, engine: &Engine) -> (Vec<Syllable>, Option<char>) {
         parse_partial(engine, &self.keys).unwrap_or_default()
@@ -713,6 +719,21 @@ mod tests {
         assert_eq!(s.raw_keys(), "5j/ j");
         type_keys(&mut s, &e, "p6");
         assert_eq!(s.commit(&mut e), "中文");
+    }
+
+    #[test]
+    fn awaiting_final_after_a_first_key() {
+        let e = engine();
+        let mut s = Session::new();
+        assert!(!s.awaiting_final(&e));
+        type_keys(&mut s, &e, "v");
+        assert!(s.awaiting_final(&e));
+        type_keys(&mut s, &e, "s");
+        assert!(!s.awaiting_final(&e));
+        type_keys(&mut s, &e, "w");
+        assert!(s.awaiting_final(&e));
+        assert!(s.backspace(&e));
+        assert!(!s.awaiting_final(&e));
     }
 
     #[test]

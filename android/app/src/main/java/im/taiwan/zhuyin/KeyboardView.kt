@@ -46,10 +46,14 @@ class Palette(night: Boolean) {
     }
 }
 
+/** Zhuyin on a key: initials, finals, and the first symbols of syllables without an
+ *  initial that start on it (自然碼 w → ㄨ); each a space-separated list. */
+data class KeyLabel(val initials: String, val finals: String, val zero: String)
+
 @SuppressLint("ViewConstructor")
 class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : View(context) {
-    /** key letter → (initials, finals), each a space-separated list of Zhuyin. */
-    private var labels: Map<String, Pair<String, String>> = emptyMap()
+    /** key letter → its Zhuyin */
+    private var labels: Map<String, KeyLabel> = emptyMap()
     var english = false
         set(v) { field = v; relayout() }
     var symbols = false
@@ -67,6 +71,10 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
 
     /** tone keys only do something while a syllable is being typed */
     var composing = false
+        set(v) { if (v != field) { field = v; invalidate() } }
+
+    /** a first key waits for its second: the keys show only the finals, otherwise only the initials */
+    var awaitingFinal = false
         set(v) { if (v != field) { field = v; invalidate() } }
 
     private var rows: List<List<KeyDef>> = emptyList()
@@ -89,7 +97,7 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
     fun setLabels(lines: String) {
         labels = lines.lines().filter { it.isNotBlank() }.associate {
             val c = it.split('\t')
-            c[0] to Pair(c.getOrElse(1) { "" }, c.getOrElse(2) { "" })
+            c[0] to KeyLabel(c.getOrElse(1) { "" }, c.getOrElse(2) { "" }, c.getOrElse(3) { "" })
         }
         relayout()
     }
@@ -265,29 +273,29 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
             c.drawText(sym, cx, r.centerY() - bounds.exactCenterY(), text)
             return
         }
-        // letter in the corner, initial(s) big in the middle, finals small below
+        // letter in the corner; in the middle only what the next key types: the finals
+        // after a first key, otherwise the initials (or, smaller and muted, the first
+        // symbols of syllables without an initial: 自然碼 w → ㄨ)
         text.typeface = Typeface.DEFAULT
         text.textAlign = Paint.Align.LEFT
         text.color = p.muted
         text.textSize = 10 * sp
         c.drawText(k.value.uppercase(), r.left + 4 * dp, r.top + 11 * sp, text)
         text.textAlign = Paint.Align.CENTER
-        val (ini, fin) = lab
-        val maxW = r.width() - 4 * dp
-        if (ini.isNotEmpty()) {
-            text.color = p.initial
-            text.typeface = Typeface.DEFAULT_BOLD
-            text.textSize = 19 * sp
-            c.drawText(ini.replace(" ", ""), cx, r.top + r.height() * 0.56f, text)
+        val (ini, fin, zero) = lab
+        val maxW = r.width() - 6 * dp
+        fun centred(s: String, color: Int, bold: Boolean, size: Float, min: Float) {
+            text.color = color
+            text.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            text.textSize = size * sp
+            while (text.measureText(s) > maxW && text.textSize > min * sp) text.textSize -= 0.5f * sp
+            text.getTextBounds(s, 0, s.length, bounds)
+            c.drawText(s, cx, r.centerY() + 3 * dp - bounds.exactCenterY(), text)
         }
-        if (fin.isNotEmpty()) {
-            text.color = p.final
-            text.typeface = Typeface.DEFAULT
-            val finals = fin.replace(" ", "/")
-            text.textSize = (if (ini.isEmpty()) 15 else 11) * sp
-            while (text.measureText(finals) > maxW && text.textSize > 7 * sp) text.textSize -= 0.5f * sp
-            val y = if (ini.isEmpty()) r.centerY() + text.textSize * 0.35f else r.bottom - 5 * dp
-            c.drawText(finals, cx, y, text)
+        when {
+            awaitingFinal -> if (fin.isNotEmpty()) centred(fin.replace(" ", "/"), p.final, false, 18f, 8f)
+            ini.isNotEmpty() -> centred(ini.replace(" ", ""), p.initial, true, 22f, 12f)
+            zero.isNotEmpty() -> centred(zero.replace(" ", ""), p.muted, false, 15f, 8f)
         }
     }
 

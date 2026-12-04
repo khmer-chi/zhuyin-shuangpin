@@ -56,6 +56,9 @@ final class KeyCap: UIControl {
             l.minimumScaleFactor = 0.5
             face.addSubview(l)
         }
+        // two finals on one key (ㄧㄥ/ㄨㄞ) must fit whole on a narrow phone key
+        main.minimumScaleFactor = 0.3
+        main.lineBreakMode = .byClipping
         corner.textAlignment = .left
         corner.font = .systemFont(ofSize: 10, weight: .medium)
         corner.textColor = Palette.muted
@@ -88,18 +91,26 @@ final class KeyCap: UIControl {
         accessibilityLabel = sym
     }
 
-    func setZhuyin(letter: Character, labels: KeyLabels) {
+    /// Only what the next key types: the finals after a first key (`awaitingFinal`),
+    /// otherwise the initials, or (smaller, muted) the first symbols of syllables without
+    /// an initial that start here (自然碼 w → ㄨ).
+    func setZhuyin(letter: Character, labels: KeyLabels, awaitingFinal: Bool) {
         corner.text = String(letter).uppercased()
-        if labels.initials.isEmpty {
-            main.text = String(letter)
+        sub.text = ""
+        if awaitingFinal {
+            main.text = labels.finals.joined(separator: "/")
             main.font = .systemFont(ofSize: 18, weight: .regular)
-            main.textColor = Palette.muted
-        } else {
-            main.text = labels.initials.joined(separator: " ")
-            main.font = .systemFont(ofSize: 19, weight: .semibold)
+            main.textColor = Palette.final
+        } else if !labels.initials.isEmpty {
+            main.text = labels.initials.joined()
+            main.font = .systemFont(ofSize: 22, weight: .semibold)
             main.textColor = Palette.initial
+        } else {
+            main.text = labels.zero.joined()
+            main.font = .systemFont(ofSize: 15, weight: .regular)
+            main.textColor = Palette.muted
         }
-        sub.text = labels.finals.joined(separator: " ")
+        setNeedsLayout()
         accessibilityLabel = "\(letter) \(labels.initials.joined()) \(labels.finals.joined(separator: " "))"
     }
 
@@ -129,6 +140,9 @@ final class KeyboardView: UIView {
     var showsGlobe = true { didSet { if showsGlobe != oldValue { rebuild() } } }
     /// Gets every key first; return true to swallow it (the practice screen).
     var onKey: ((KeyAction) -> Bool)?
+    /// Practice drives the keys itself: true while a character's first key is in.
+    /// nil = follow the typing session.
+    var practiceAwaitingFinal: Bool? { didSet { if practiceAwaitingFinal != oldValue { refresh() } } }
     /// Keys to highlight (practice): key character → colour; " " is the space bar.
     var marks: [Character: UIColor] = [:] { didSet { paintMarks() } }
     /// Text shown in the candidate bar while there are no candidates.
@@ -270,7 +284,8 @@ final class KeyboardView: UIView {
                     let sym = (l.initials + l.finals)[0]
                     cap.setSymbol(sym, initial: !l.initials.isEmpty, tone: "ˉˊˇˋ˙".contains(sym))
                 } else if logic.layer == .letters && logic.chinese && (c.isLetter || labels[c] != nil) {
-                    cap.setZhuyin(letter: c, labels: labels[c] ?? KeyLabels())
+                    cap.setZhuyin(letter: c, labels: labels[c] ?? KeyLabels(),
+                                  awaitingFinal: practiceAwaitingFinal ?? logic.composer.awaitingFinal)
                 } else if c.isLetter {
                     cap.setPlain(logic.shift ? c.uppercased() : String(c))
                 } else {

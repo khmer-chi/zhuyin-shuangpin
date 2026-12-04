@@ -231,6 +231,7 @@ struct PracticeKeyboard: UIViewRepresentable {
             v.rebuild()
         }
         v.marks = model.marks
+        v.practiceAwaitingFinal = model.typed > 0
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }

@@ -152,6 +152,8 @@ final class Composer {
     deinit { zsp_session_free(s) }
 
     var isComposing: Bool { zsp_session_is_composing(s) != 0 }
+    /// The next key is a final: a first key waits for its second.
+    var awaitingFinal: Bool { zsp_session_awaiting_final(s) != 0 }
 
     /// Add a key; false if it can't continue the input.
     func input(_ c: Character) -> Bool {

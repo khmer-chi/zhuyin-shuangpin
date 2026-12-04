@@ -18,6 +18,8 @@ let iosSchemes: [SchemeInfo] = [
 struct KeyLabels {
     var initials: [String] = []
     var finals: [String] = []
+    /// first symbols of syllables without an initial that start on this key (自然碼 w → ㄨ)
+    var zero: [String] = []
 }
 
 enum SchemeLabels {
@@ -37,6 +39,12 @@ enum SchemeLabels {
         for (zy, key) in initMap.sorted(by: { $0.key < $1.key }) {
             guard let k = key.lowercased().first else { continue }
             out[k, default: KeyLabels()].initials.append(zy)
+        }
+        if obj["kind"] as? String != "zhuyin" {
+            for (zy, key) in (obj["zero"] as? [String: String] ?? [:]).sorted(by: { $0.key < $1.key }) {
+                guard let k = key.lowercased().first else { continue }
+                out[k, default: KeyLabels()].zero.append(zy)
+            }
         }
         // finals: list each key's finals once, shortest first (ㄚ before ㄧㄚ)
         for (zy, key) in finMap.sorted(by: { ($0.key.count, $0.key) < ($1.key.count, $1.key) }) where !zy.isEmpty {

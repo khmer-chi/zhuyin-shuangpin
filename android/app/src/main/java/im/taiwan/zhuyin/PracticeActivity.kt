@@ -251,6 +251,8 @@ class PracticeActivity : Activity() {
     }
 
     private fun render() {
+        // the keys show the finals while a character's first key is in, like the keyboard
+        keyboard.awaitingFinal = typed > 0
         target.removeAllViews()
         item.forEachIndexed { i, (han, zy, _) ->
             val color = when {

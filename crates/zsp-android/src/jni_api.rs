@@ -66,6 +66,11 @@ pub extern "system" fn Java_im_taiwan_zhuyin_Native_isComposing(_: JNIEnv, _: JC
 }
 
 #[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_awaitingFinal(_: JNIEnv, _: JClass) -> jboolean {
+    jbool(with(|i| i.session.awaiting_final(&i.engine)).unwrap_or(false))
+}
+
+#[no_mangle]
 pub extern "system" fn Java_im_taiwan_zhuyin_Native_cancel(_: JNIEnv, _: JClass) {
     with(|i| i.session.cancel());
 }

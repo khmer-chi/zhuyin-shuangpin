@@ -311,6 +311,15 @@ pub unsafe extern "C" fn zsp_session_is_composing(s: *const Session) -> i32 {
     s.as_ref().is_some_and(|s| s.is_composing()) as i32
 }
 
+/// 1 when the next key is a final (a first key waits for its second).
+/// # Safety
+/// `s` must be a live session or null.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_awaiting_final(s: *const Session) -> i32 {
+    let Some(s) = s.as_ref() else { return 0 };
+    with(|g| s.awaiting_final(&g.engine)).unwrap_or(false) as i32
+}
+
 /// # Safety
 /// `s` must be a live session.
 #[no_mangle]

@@ -13,6 +13,8 @@ object Native {
     @JvmStatic external fun input(key: Int): Boolean
     @JvmStatic external fun backspace(): Boolean
     @JvmStatic external fun isComposing(): Boolean
+    /** The next key is a final: a first key waits for its second. */
+    @JvmStatic external fun awaitingFinal(): Boolean
     @JvmStatic external fun cancel()
     @JvmStatic external fun preedit(): String
     /** Candidates joined by '\n'. */
