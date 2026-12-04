@@ -17,8 +17,8 @@ version and behaves the same way.
 | ← → | previous / next candidate |
 | ↑ ↓ | previous / next page |
 | Tab / Shift+Tab | move to the next / previous word in a sentence |
-| Space | commit |
-| Enter | commit the raw letters |
+| Space / Enter | commit |
+| Shift+Enter | commit the raw letters |
 | Esc / Backspace | cancel / delete |
 | Alt+1 … 9 | forget a learned word |
 | tap Shift | 中 / 英 |

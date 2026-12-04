@@ -312,12 +312,12 @@ impl Controller {
                 self.reset();
                 Outcome::eaten()
             }
-            // Enter sends the typed letters as they are; Space commits the Chinese text
-            Key::Enter => {
+            Key::Enter if m.shift => {
                 let text = self.session.commit_raw();
                 self.clear_candidates();
                 Outcome { commit: text, ..Outcome::eaten() }
             }
+            Key::Enter => self.commit(e),
             Key::Space => {
                 if self.moved && self.highlight < self.page_candidates().len() {
                     self.select(e, self.page * PAGE + self.highlight)
@@ -630,14 +630,14 @@ mod tests {
     fn enter_backspace_escape() {
         let (mut e, mut c) = (engine(), Controller::new());
         typ(&mut c, &mut e, "vswf");
-        assert_eq!(c.key_down(&mut e, Key::Enter, NONE).commit, "vswf");
+        assert_eq!(c.key_down(&mut e, Key::Enter, SHIFT).commit, "vswf");
         typ(&mut c, &mut e, "vswf");
         c.key_down(&mut e, Key::Backspace, NONE);
         assert_eq!(c.preedit(&e), "中");
         c.key_down(&mut e, Key::Escape, NONE);
         assert!(!c.is_composing());
         typ(&mut c, &mut e, "vs");
-        assert_eq!(c.key_down(&mut e, Key::Space, NONE).commit, "中");
+        assert_eq!(c.key_down(&mut e, Key::Enter, NONE).commit, "中");
     }
 
     #[test]
