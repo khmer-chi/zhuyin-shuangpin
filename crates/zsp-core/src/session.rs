@@ -56,6 +56,8 @@ pub struct Session {
     focus: Option<usize>,
     /// Some while in symbol mode: the symbols typed so far
     symbols: Option<String>,
+    /// the user moved the focus with ← →: only then is the focused word highlighted
+    navigated: bool,
 }
 
 impl Session {
@@ -149,6 +151,7 @@ impl Session {
         self.keys = next;
         // typing goes on at the end
         self.focus = None;
+        self.navigated = false;
         true
     }
 
@@ -167,6 +170,7 @@ impl Session {
         let n = self.parse(engine).0.len();
         self.pins.retain(|p| p.0 + p.1 <= n);
         self.focus = None;
+        self.navigated = false;
         true
     }
 
@@ -175,6 +179,7 @@ impl Session {
         self.pins.clear();
         self.focus = None;
         self.symbols = None;
+        self.navigated = false;
     }
 
     /// Text shown inline while composing: Zhuyin, with the words already chosen as
@@ -183,8 +188,13 @@ impl Session {
         self.display(engine).0
     }
 
-    /// The focused word inside `preedit`, as (start, len) in UTF-16 code units.
+    /// The focused word inside `preedit`, as (start, len) in UTF-16 code units. Only
+    /// once the user has moved with ← →: while typing, the first candidate is the
+    /// whole sentence, so highlighting one word would suggest it replaces only that.
     pub fn focus_range(&self, engine: &Engine) -> Option<(usize, usize)> {
+        if !self.navigated {
+            return None;
+        }
         self.display(engine).1
     }
 
@@ -215,6 +225,7 @@ impl Session {
         if let Some(&s) = starts.get(j) {
             self.focus = Some(s);
         }
+        self.navigated = true;
         true
     }
 
@@ -536,7 +547,11 @@ mod tests {
         let i = s.candidates(&e, 20).iter().position(|w| w == "中").unwrap();
         s.select(&mut e, i);
         assert_eq!(s.preedit(&e), "中ㄨㄣˊ");
+        assert_eq!(s.focus_range(&e), None, "no highlight until ← → are used");
+        s.move_focus(&e, 1); // already on the last word: stays on ㄨㄣˊ
         assert_eq!(s.focus_range(&e), Some((1, 3)));
+        s.input(&e, 'b'); // typing on hides the highlight again
+        assert_eq!(s.focus_range(&e), None);
     }
 
     #[test]
