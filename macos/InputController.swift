@@ -1,6 +1,5 @@
 import Cocoa
 import InputMethodKit
-import IOKit.hidsystem
 
 /// Top-row digit keys by key code (Shift changes the characters, not the key code).
 private let digitKeys: [UInt16: Int] = [29: 0, 18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9]
@@ -17,7 +16,7 @@ private func take(_ p: UnsafeMutablePointer<CChar>?) -> String? {
     return String(cString: p)
 }
 
-/// English mode (toggled by Caps Lock or, if turned on, a single Shift tap); shared by every client.
+/// English mode (toggled by a single Shift tap); shared by every client.
 private var englishMode = false
 
 /// Menu setting: a single Shift tap switches 中／英 (off by default). Off = Shift does nothing; Caps Lock still types capitals.
@@ -25,25 +24,6 @@ private let shiftToggleKey = "shiftTogglesEnglish"
 private var shiftToggles: Bool {
     get { UserDefaults.standard.object(forKey: shiftToggleKey) as? Bool ?? false }
     set { UserDefaults.standard.set(newValue, forKey: shiftToggleKey) }
-}
-
-/// Menu setting: Caps Lock switches 中／英 like the ABC switch of Apple's own input methods (on by default).
-/// Shift + Caps Lock still locks capitals.
-private let capsToggleKey = "capsLockTogglesEnglish"
-private var capsToggles: Bool {
-    get { UserDefaults.standard.object(forKey: capsToggleKey) as? Bool ?? true }
-    set { UserDefaults.standard.set(newValue, forKey: capsToggleKey) }
-}
-
-/// Turns the Caps Lock state (and its light) off, so a Caps Lock press used as a switch leaves no capitals behind.
-private func turnCapsLockOff() {
-    let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching(kIOHIDSystemClass))
-    guard service != 0 else { return }
-    defer { IOObjectRelease(service) }
-    var connect: io_connect_t = 0
-    guard IOServiceOpen(service, mach_task_self_, UInt32(kIOHIDParamConnectType), &connect) == KERN_SUCCESS else { return }
-    defer { IOServiceClose(connect) }
-    IOHIDSetModifierLockState(connect, Int32(kIOHIDCapsLockState), false)
 }
 
 /// A Shift held longer than this is not a tap (pressed, then the user changed their mind).
@@ -150,14 +130,6 @@ class ZSPInputController: IMKInputController {
                 }
             } else {
                 shiftTap = false
-            }
-            // Caps Lock alone: switch 中／英 and put the light back off. With Shift: real capitals.
-            if event.keyCode == 57, flags.contains(.capsLock), capsToggles, !modifiers.contains(.shift) {
-                turnCapsLockOff()
-                englishMode.toggle()
-                if englishMode && composing { commit(client) }
-                ModeBadge.shared.show(english: englishMode, client: client)
-                return false
             }
             if flags.contains(.capsLock) && composing { commit(client) }
             return false
@@ -365,10 +337,6 @@ class ZSPInputController: IMKInputController {
         shift.target = self
         shift.state = shiftToggles ? .on : .off
         menu.addItem(shift)
-        let caps = NSMenuItem(title: "Caps Lock 切換中英（Shift＋Caps Lock 鎖大寫）", action: #selector(toggleCapsSwitch(_:)), keyEquivalent: "")
-        caps.target = self
-        caps.state = capsToggles ? .on : .off
-        menu.addItem(caps)
         menu.addItem(.separator())
         let sync = NSMenuItem(title: "同步…", action: #selector(openSync(_:)), keyEquivalent: "")
         sync.target = self
@@ -398,12 +366,7 @@ class ZSPInputController: IMKInputController {
 
     @objc func toggleShiftSwitch(_ sender: Any?) {
         shiftToggles.toggle()
-        if !shiftToggles && !capsToggles { englishMode = false }  // don't leave it stuck in English
-    }
-
-    @objc func toggleCapsSwitch(_ sender: Any?) {
-        capsToggles.toggle()
-        if !shiftToggles && !capsToggles { englishMode = false }
+        if !shiftToggles { englishMode = false }  // don't leave it stuck in English
     }
 
     @objc func openSync(_ sender: Any?) {
