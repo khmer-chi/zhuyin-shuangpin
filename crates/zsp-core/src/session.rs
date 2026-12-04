@@ -159,21 +159,10 @@ impl Session {
             }
             return true;
         }
-        // Delete a whole character (its two keys plus a tone, if typed) once it is
-        // complete; a dangling first key is deleted on its own.
-        let (syls, pending) = self.parse(engine);
-        let drop = match (pending, syls.last()) {
-            (Some(_), _) => 1,
-            // 注音: one symbol at a time until the syllable has its tone
-            (None, Some(last)) if engine.scheme.is_zhuyin() && last.tone.is_none() => 1,
-            (None, Some(last)) => engine.scheme.key_count(&last.zhuyin) + last.tone.is_some() as usize,
-            (None, None) => 1,
-        };
-        if self.keys.is_empty() {
+        // One key at a time: the preedit shows Zhuyin, so deleting the final leaves the
+        // initial, and a tone goes on its own.
+        if self.keys.pop().is_none() {
             return false;
-        }
-        for _ in 0..drop {
-            self.keys.pop();
         }
         let n = self.parse(engine).0.len();
         self.pins.retain(|p| p.0 + p.1 <= n);
@@ -579,23 +568,32 @@ mod tests {
         type_keys(&mut s, &e, "vswf");
         let i = s.candidates(&e, 9).iter().position(|w| w == "中").unwrap();
         s.select(&mut e, i);
-        assert!(s.backspace(&e)); // removes 文 (both keys): "vs", pick still valid
+        assert!(s.backspace(&e)); // removes ㄣ: 中 + dangling ㄨ, pick still valid
+        assert_eq!(s.preedit(&e), "中ㄨ");
+        assert!(s.backspace(&e)); // removes ㄨ
         assert_eq!(s.preedit(&e), "中");
-        assert!(s.backspace(&e)); // removes 中: nothing left, pick dropped
+        assert!(s.backspace(&e)); // removes ㄨㄥ: the pick no longer fits and is dropped
+        assert_eq!(s.preedit(&e), "ㄓ");
+        assert!(s.backspace(&e));
         assert!(!s.is_composing());
     }
 
     #[test]
-    fn backspace_deletes_whole_character() {
+    fn backspace_deletes_one_key() {
         let e = engine();
         let mut s = Session::new();
-        type_keys(&mut s, &e, "vswf2b"); // 中 文ˊ + dangling ㄅ
-        assert!(s.backspace(&e)); // dangling key only
-        assert_eq!(s.raw_keys(), "vswf2");
-        assert!(s.backspace(&e)); // 文 with its tone
-        assert_eq!(s.raw_keys(), "vs");
-        assert!(s.backspace(&e));
+        type_keys(&mut s, &e, "vswf2b"); // ㄓㄨㄥ ㄨㄣˊ + dangling ㄅ
+        assert!(s.backspace(&e)); // the dangling key
+        assert_eq!(s.preedit(&e), "ㄓㄨㄥ ㄨㄣˊ");
+        assert!(s.backspace(&e)); // the tone
+        assert_eq!(s.preedit(&e), "ㄓㄨㄥ ㄨㄣ");
+        assert!(s.backspace(&e)); // the final: the initial is left
+        assert_eq!(s.preedit(&e), "ㄓㄨㄥ ㄨ");
+        for _ in 0..3 {
+            assert!(s.backspace(&e));
+        }
         assert_eq!(s.raw_keys(), "");
+        assert!(!s.backspace(&e));
     }
 
     #[test]
@@ -695,9 +693,8 @@ mod tests {
         assert!(!s.input(&e, ' ')); // then it's not a key: the shell commits
         type_keys(&mut s, &e, "jp6"); // ㄨㄣˊ
         assert_eq!(s.conversion(&e), "中文");
-        assert!(s.backspace(&e)); // a syllable with its tone goes whole
-        type_keys(&mut s, &e, "jp");
-        assert!(s.backspace(&e)); // without a tone: one symbol
+        assert!(s.backspace(&e)); // one key at a time: the tone
+        assert!(s.backspace(&e)); // then ㄣ
         assert_eq!(s.raw_keys(), "5j/ j");
         type_keys(&mut s, &e, "p6");
         assert_eq!(s.commit(&mut e), "中文");

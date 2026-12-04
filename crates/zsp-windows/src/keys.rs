@@ -633,7 +633,7 @@ mod tests {
         assert_eq!(c.key_down(&mut e, Key::Enter, SHIFT).commit, "vswf");
         typ(&mut c, &mut e, "vswf");
         c.key_down(&mut e, Key::Backspace, NONE);
-        assert_eq!(c.preedit(&e), "ㄓㄨㄥ");
+        assert_eq!(c.preedit(&e), "ㄓㄨㄥ ㄨ");
         c.key_down(&mut e, Key::Escape, NONE);
         assert!(!c.is_composing());
         typ(&mut c, &mut e, "vs");
