@@ -169,6 +169,7 @@ cat > "$STAGE/resources/conclusion.html" <<'EOS'
 <h3>注音雙拼已安裝</h3>
 <p>點選單列的輸入法圖示，切換到「注音雙拼」（ㄓ）就能開始打字。</p>
 <p>如果清單裡沒有：打開「系統設定 → 鍵盤 → 輸入方式 → 編輯 → ＋ → 繁體中文」，加入「注音雙拼」。</p>
+<p>想用 Caps Lock 切換到 ABC（「系統設定 → 鍵盤 → 輸入方式」裡的「使用大寫鎖定鍵切換 ABC」），第一次安裝後要登出再登入一次才會生效。</p>
 <p>更新安裝後，切換一次輸入法就會用新版。學過的詞存在 ~/Library/Application Support/ZhuyinShuangpin，不受更新影響。</p>
 </body></html>
 EOS
