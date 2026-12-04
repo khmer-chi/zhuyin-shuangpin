@@ -20,6 +20,8 @@ pkill -x ZhuyinShuangpin || true
 rm -rf "$DEST"
 cp -R target/macos/ZhuyinShuangpin.app "$DEST"
 swift macos/register.swift "$DEST"
+# the input menu sometimes drops a re-installed input method until it restarts (it relaunches itself)
+killall TextInputMenuAgent 2>/dev/null || true
 echo "安裝到 ${DEST}；資料在 ${DATA}"
 if [ -d "/Library/Input Methods/ZhuyinShuangpin.app" ]; then
   echo "注意：/Library/Input Methods 也有一份（舊版 .pkg 裝的），兩份同時存在時系統不一定用這份；要測開發版請先 sudo rm -rf \"/Library/Input Methods/ZhuyinShuangpin.app\""
