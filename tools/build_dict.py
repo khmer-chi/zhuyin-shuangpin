@@ -87,14 +87,31 @@ def main(raw, out):
         if r not in phrase_readings[cols[0]]:
             phrase_readings[cols[0]].append(r)
 
-    # NAER words McBopomofo lacks: derive the reading when every character is unambiguous
+    def toneless(r):
+        return r.rstrip("ˊˇˋ˙").lstrip("˙")
+
+    def char_reading(c):
+        """The reading a character most likely has inside a word McBopomofo doesn't list:
+        its only reading, its primary reading (heterophony1.list), or the first one when
+        the readings differ only in tone (化 ㄏㄨㄚ / ㄏㄨㄚˋ). None when it really is
+        ambiguous: those words are left out rather than given a wrong syllable."""
+        rs = char_readings.get(c, [])
+        if len(rs) == 1:
+            return rs[0]
+        if c in primary:
+            return primary[c]
+        if rs and len({toneless(r) for r in rs}) == 1:
+            return rs[0]
+        return None
+
+    # NAER words McBopomofo lacks (優化, 文創, 長照 …): derive the reading from the characters
     derived = 0
     for w in naer:
         if len(w) < 2 or w in phrase_readings or not HAN.match(w):
             continue
-        rs = [char_readings.get(c, []) for c in w]
-        if all(len(r) == 1 for r in rs):
-            phrase_readings[w].append(" ".join(r[0] for r in rs))
+        rs = [char_reading(c) for c in w]
+        if all(rs):
+            phrase_readings[w].append(" ".join(rs))
             derived += 1
 
     rows = []
