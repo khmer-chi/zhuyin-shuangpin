@@ -9,6 +9,7 @@ art/**/chk*.png
 /.wrangler
 /.claude
 /sync/.wrangler
+/site/.wrangler
 /sync/.dev.vars
 
 # local build secrets (Google desktop OAuth client secret, see crates/zsp-sync/build.rs)
@@ -18,3 +19,4 @@ vendor/bundle/
 fastlane/metadata/review_information/*
 !fastlane/metadata/review_information/notes.txt
 fastlane/report.xml
+fastlane/README.md
