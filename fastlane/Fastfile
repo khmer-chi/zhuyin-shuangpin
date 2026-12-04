@@ -2,6 +2,8 @@
 # App Store Connect API key: secrets/asc-api-key.json (gitignored; key id, issuer, path to the .p8).
 #   bundle exec fastlane deliver download_metadata --api_key_path secrets/asc-api-key.json  # pull the live listing
 #   bundle exec fastlane ios metadata      # push fastlane/metadata + fastlane/screenshots to App Store Connect
+#   bundle exec fastlane ios testers build:4   # give an uploaded build to the 公開測試 group and submit it for beta review
+#                                            (notes: fastlane/metadata/testflight/<build>.txt; one build per version in review at a time)
 # Google Play service account: secrets/play-release-sa.json (gitignored; may only release to testing tracks).
 #   ZSP_VERSION_CODE=<n> ./android/build.sh --release && bundle exec fastlane android beta
 #   release notes: fastlane/metadata/android/zh-TW/changelogs/<versionCode>.txt
@@ -17,6 +19,22 @@ platform :ios do
       overwrite_screenshots: true,
       force: true,
       run_precheck_before_submit: false,
+    )
+  end
+
+  desc "Give an uploaded build to the external group 公開測試 (public link) and submit it for beta review"
+  lane :testers do |options|
+    build = options[:build] or UI.user_error!("usage: fastlane ios testers build:<number>")
+    upload_to_testflight(
+      api_key_path: File.expand_path("../secrets/asc-api-key.json", __dir__),
+      app_identifier: "im.taiwan.zhuyin",
+      app_platform: "ios",
+      distribute_only: true,
+      build_number: build.to_s,
+      distribute_external: true,
+      groups: ["公開測試"],
+      changelog: File.read(File.expand_path("metadata/testflight/#{build}.txt", __dir__)).strip,
+      notify_external_testers: true,
     )
   end
 end
