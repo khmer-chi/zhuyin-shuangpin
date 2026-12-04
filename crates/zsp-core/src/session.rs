@@ -265,6 +265,12 @@ impl Session {
     /// The automatic conversion of the focused span (up to the next chosen word) as
     /// (first syllable, word) pairs, when it is more than one word. Offered as the
     /// first candidate.
+    /// Word candidate `index` as listed by `candidates` after the sentence: words that read the same
+    /// as the sentence are left out there, so they must be skipped here too.
+    fn word_after_sentence(&self, engine: &Engine, syls: &[Syllable], sentence: &str, index: usize) -> Option<Candidate> {
+        self.focus_candidates(engine, syls, index + 2).into_iter().filter(|c| c.word != sentence).nth(index)
+    }
+
     fn sentence(&self, engine: &Engine, syls: &[Syllable]) -> Option<Vec<(usize, Candidate)>> {
         let (f, span) = self.focus_span(syls);
         let end = f + span.len();
@@ -320,8 +326,8 @@ impl Session {
             text.push(sym);
             return Some(text);
         }
-        let mut index = index;
         let mut end = None;
+        let mut sentence_text = None;
         if let Some(sent) = self.sentence(engine, &syls) {
             if index == 0 {
                 // the whole sentence: chosen, but these are the keyboard's own words, not learned
@@ -330,13 +336,16 @@ impl Session {
                 self.pins.extend(sent.into_iter().map(|(pos, c)| (pos, c.len, c.word, false)));
                 end = Some(e);
             } else {
-                index -= 1;
+                sentence_text = Some(sent.into_iter().map(|(_, c)| c.word).collect::<String>());
             }
         }
         let end = match end {
             Some(e) => e,
             None => {
-                let cand = self.focus_candidates(engine, &syls, index + 1).into_iter().nth(index)?;
+                let cand = match &sentence_text {
+                    Some(t) => self.word_after_sentence(engine, &syls, t, index - 1)?,
+                    None => self.focus_candidates(engine, &syls, index + 1).into_iter().nth(index)?,
+                };
                 // nothing is learned yet: only what is still chosen at commit time
                 let e = f + cand.len;
                 self.pins.retain(|p| p.0 + p.1 <= f || p.0 >= e);
@@ -365,13 +374,16 @@ impl Session {
         }
         let (syls, _) = self.parse(engine);
         let (f, _) = self.focus_span(&syls);
-        let mut index = index;
-        if self.sentence(engine, &syls).is_some() {
-            // the sentence is not a learned word
-            let Some(i) = index.checked_sub(1) else { return false };
-            index = i;
-        }
-        let Some(cand) = self.focus_candidates(engine, &syls, index + 1).into_iter().nth(index) else { return false };
+        let cand = match self.sentence(engine, &syls) {
+            Some(sent) => {
+                // the sentence is not a learned word
+                let Some(i) = index.checked_sub(1) else { return false };
+                let text: String = sent.into_iter().map(|(_, c)| c.word).collect();
+                self.word_after_sentence(engine, &syls, &text, i)
+            }
+            None => self.focus_candidates(engine, &syls, index + 1).into_iter().nth(index),
+        };
+        let Some(cand) = cand else { return false };
         let removed = engine.forget(&cand.word, &syls[f..f + cand.len]);
         if removed {
             self.pins.retain(|p| !(p.0 == f && p.2 == cand.word));
