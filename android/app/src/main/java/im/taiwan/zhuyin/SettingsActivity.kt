@@ -68,6 +68,7 @@ class SettingsActivity : Activity() {
 
         heading("1. 啟用鍵盤")
         body("設定 → 系統 → 語言與輸入設定 → 螢幕小鍵盤 → 管理鍵盤 → 開啟「注音雙拼」。\n（各家手機的選單名稱略有不同）")
+        body("開啟時 Android 會提醒「這個輸入法可能會收集你輸入的所有文字，包括密碼和信用卡號」。這是系統對所有非內建鍵盤的固定警告，按「確定」即可。注音雙拼的選字和學詞都在手機上完成，不會上傳你打的字；在密碼欄位會自動切成英文，不經過選字，也不會記下來。")
         button("開啟鍵盤設定") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
         heading("2. 切換到注音雙拼")
         body("在任何輸入框長按空白鍵旁的 🌐，或用下面的按鈕選擇鍵盤。")
