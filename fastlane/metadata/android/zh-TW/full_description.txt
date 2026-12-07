@@ -14,6 +14,7 @@
 
 尊重隱私
 選字和學詞都在你的手機上進行，不會上傳你打的內容。
+原始碼公開在 GitHub（GPL-3.0），任何人都能檢查：https://github.com/khmer-chi/zhuyin-shuangpin
 
 同步方案（選用，付費）
 學過的詞可以在 Android、iPhone、Mac、Windows 之間同步。詞庫在你的裝置上加密後才上傳，鑰匙只在你的裝置上，伺服器看不到內容。新裝置掃一下 QR code 就能加入。

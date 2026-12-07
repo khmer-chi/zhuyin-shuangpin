@@ -14,6 +14,7 @@
 
 尊重隱私
 選字和學詞都在你的 iPhone 上進行，鍵盤本身不連網路，不會上傳你打的內容。「完整取用」可以不開；打開只是讓 App 讀得到鍵盤學的詞，以便同步。
+原始碼公開在 GitHub（GPL-3.0），任何人都能檢查：https://github.com/khmer-chi/zhuyin-shuangpin
 
 同步方案（選用，付費）
 學過的詞可以在 iPhone、Mac、Android、Windows 之間同步。詞庫在你的裝置上加密後才上傳，鑰匙只在你的裝置上，伺服器看不到內容。新裝置透過 iCloud 鑰匙圈自動帶入，或掃一下 QR code 就能加入。
