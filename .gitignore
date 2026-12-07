@@ -23,3 +23,6 @@ fastlane/README.md
 
 # Mac installer served by the site (built by macos/package.sh, copied in before deploy)
 /site/public/download/*.pkg
+
+# promotion notes (kept local, not published)
+/marketing/

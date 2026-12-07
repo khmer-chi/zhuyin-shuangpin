@@ -166,3 +166,7 @@ npx wrangler secret put GOOGLE_RTDN_TOKEN             # 任一長亂數；Pub/Su
 ```
 
 商店後台：App Store Connect 要簽「付費 App」協議、建訂閱群組和兩個產品、把 App Store Server Notifications（V2）的正式與沙盒網址都設成 `https://sync.zhuyin.taiwan.im/v1/notifications/apple`；Play Console 建兩個訂閱（基本方案 `yearly`／`monthly`）、建服務帳戶並在「使用者和權限」給它看財務資料／管理訂單的權限、在 Pub/Sub 建主題（授權 `google-play-developer-notifications@system.gserviceaccount.com` 發布）和推送訂閱到 `https://sync.zhuyin.taiwan.im/v1/notifications/google?token=…`，再在「營利設定」填主題名稱。
+
+## 授權
+
+程式碼以 [GNU GPL v3](LICENSE) 授權。詞庫與詞頻資料沿用各自的授權：國家教育研究院《通用詞頻表》CC BY、McBopomofo（小麥注音）MIT、libchewing 資料 CC BY 4.0；雙拼方案規則參考 RIME rime-double-pinyin。
