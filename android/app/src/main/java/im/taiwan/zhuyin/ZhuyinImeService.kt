@@ -1,5 +1,7 @@
 package im.taiwan.zhuyin
 
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.text.SpannableString
@@ -16,7 +18,9 @@ import android.view.WindowInsets
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
+import android.widget.ScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -41,6 +45,14 @@ class ZhuyinImeService : InputMethodService() {
     private var clearedAfter = false
     private val undoTimeout = android.os.Handler(android.os.Looper.getMainLooper())
     private val endUndo = Runnable { cleared = null; updateClearKey() }
+    /** 📋: the recent clips and 常用語, shown in place of the keys */
+    private lateinit var clipKey: TextView
+    private lateinit var panel: LinearLayout
+    private lateinit var panelList: LinearLayout
+    private lateinit var panelTabs: List<TextView>
+    private var phrasesTab = false
+    private val clipboard by lazy { getSystemService(CLIPBOARD_SERVICE) as ClipboardManager }
+    private val onCopy = ClipboardManager.OnPrimaryClipChangedListener { keepClip() }
     private var candidates: List<String> = emptyList()
     private var english = false
     /** when shift was last tapped, to turn a quick second tap into caps lock */
@@ -53,6 +65,12 @@ class ZhuyinImeService : InputMethodService() {
     override fun onCreate() {
         super.onCreate()
         Native.ensure(this)
+        clipboard.addPrimaryClipChangedListener(onCopy)
+    }
+
+    override fun onDestroy() {
+        clipboard.removePrimaryClipChangedListener(onCopy)
+        super.onDestroy()
     }
 
     override fun onCreateInputView(): View {
@@ -98,6 +116,20 @@ class ZhuyinImeService : InputMethodService() {
         }
         clearBefore = clearKey(false)
         clearAfter = clearKey(true)
+        clipKey = TextView(this).apply {
+            text = "📋"
+            gravity = Gravity.CENTER
+            setTextColor(p.ink)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            setBackgroundColor(p.keyFn)
+            contentDescription = "剪貼簿與常用語"
+            layoutParams = LinearLayout.LayoutParams((46 * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT)
+                .apply { marginStart = (1 * dp).toInt() }
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                if (panel.visibility == View.VISIBLE) closePanel() else openPanel()
+            }
+        }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (46 * dp).toInt())
@@ -106,14 +138,20 @@ class ZhuyinImeService : InputMethodService() {
             addView(nextWord)
             addView(clearBefore)
             addView(clearAfter)
+            addView(clipKey)
         }
         keyboard = KeyboardView(this, ::onKey)
         keyboard.setLabels(Native.keyLabels(Native.currentScheme()))
+        panel = buildPanel(p, dp)
+        val keys = FrameLayout(this).apply {
+            addView(keyboard)
+            addView(panel)
+        }
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(p.bg)
             addView(bar)
-            addView(keyboard)
+            addView(keys)
             // Android 15+ draws the keyboard edge to edge: keep the keys clear of the
             // navigation bar, the IME's ⌄ / switch-keyboard buttons and side cutouts.
             setOnApplyWindowInsetsListener { v, insets ->
@@ -141,6 +179,7 @@ class ZhuyinImeService : InputMethodService() {
         digitLayout = labels.lines().any { it.isNotEmpty() && it[0].isDigit() }
         Native.cancel()
         forgetCleared()
+        closePanel()
         val cls = info.inputType and InputType.TYPE_MASK_CLASS
         val variation = info.inputType and InputType.TYPE_MASK_VARIATION
         val latinOnly = cls == InputType.TYPE_CLASS_TEXT && variation in setOf(
@@ -273,6 +312,139 @@ class ZhuyinImeService : InputMethodService() {
         clearAfter.text = if (undo) "↶ 復原" else "清後 ⇥"
         clearAfter.contentDescription = if (undo) "復原剛才清除的文字" else "清除游標後的文字"
         clearAfter.visibility = when { composing -> View.GONE; undo && !clearedAfter -> View.INVISIBLE; else -> View.VISIBLE }
+        clipKey.visibility = if (composing) View.GONE else View.VISIBLE
+    }
+
+    // ---- 📋 剪貼簿 / 常用語 ----
+
+    /** Remember what was just copied, unless the app marked it sensitive (a password). */
+    private fun keepClip() {
+        if (!Prefs.keepClips(this)) return
+        val clip = try { clipboard.primaryClip } catch (_: SecurityException) { null } ?: return
+        val sensitive = clip.description.extras?.getBoolean(
+            if (Build.VERSION.SDK_INT >= 33) ClipDescription.EXTRA_IS_SENSITIVE else "android.content.extra.IS_SENSITIVE"
+        ) == true
+        if (sensitive || clip.itemCount == 0) return
+        val text = clip.getItemAt(0).coerceToText(this)?.toString() ?: return
+        Clips.add(this, text)
+    }
+
+    private fun buildPanel(p: Palette, dp: Float): LinearLayout {
+        fun tab(label: String, phrases: Boolean) = TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f)
+            setOnClickListener { phrasesTab = phrases; renderPanel() }
+        }
+        panelTabs = listOf(tab("剪貼簿", false), tab("常用語", true))
+        val back = TextView(this).apply {
+            text = "⌨ 鍵盤"
+            gravity = Gravity.CENTER
+            setTextColor(p.ink)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setBackgroundColor(p.keyFn)
+            setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (40 * dp).toInt())
+            setOnClickListener { closePanel() }
+        }
+        panelList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(p.bg)
+            visibility = View.GONE
+            addView(LinearLayout(this@ZhuyinImeService).apply {
+                orientation = LinearLayout.HORIZONTAL
+                panelTabs.forEach { addView(it) }
+                addView(back)
+            })
+            addView(ScrollView(this@ZhuyinImeService).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                addView(panelList)
+            })
+        }
+    }
+
+    private fun openPanel() {
+        commitComposition()
+        keepClip() // in case it was copied while the keyboard was not running
+        // the panel takes the keys' place, at the same height
+        panel.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, keyboard.height)
+        panel.visibility = View.VISIBLE
+        keyboard.visibility = View.INVISIBLE
+        renderPanel()
+    }
+
+    private fun closePanel() {
+        if (!::panel.isInitialized) return
+        panel.visibility = View.GONE
+        keyboard.visibility = View.VISIBLE
+    }
+
+    private fun renderPanel() {
+        val p = Palette.of(this)
+        val dp = resources.displayMetrics.density
+        panelTabs.forEachIndexed { i, t ->
+            val on = (i == 1) == phrasesTab
+            t.setTextColor(if (on) p.initial else p.muted)
+            t.setBackgroundColor(if (on) p.key else p.bg)
+        }
+        panelList.removeAllViews()
+        val items = if (phrasesTab) Clips.phrases(this) else Clips.recent(this)
+        if (items.isEmpty()) {
+            panelList.addView(TextView(this).apply {
+                text = when {
+                    phrasesTab -> "還沒有常用語。\n在「剪貼簿」裡按 ☆，就能把複製的文字存成常用語。"
+                    !Prefs.keepClips(this@ZhuyinImeService) -> "沒有記錄複製的文字（可在 App 的設定裡打開）。"
+                    else -> "最近 1 小時沒有複製的文字。\n複製的內容只存在這台手機，1 小時後自動刪除。"
+                }
+                setTextColor(p.muted)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setPadding((16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt())
+            })
+        }
+        fun small(label: String, desc: String, action: () -> Unit) = TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(p.muted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            contentDescription = desc
+            layoutParams = LinearLayout.LayoutParams((48 * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT)
+            setOnClickListener { action() }
+        }
+        items.forEach { item ->
+            panelList.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setBackgroundColor(p.key)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    .apply { setMargins((6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt(), 0) }
+                addView(TextView(this@ZhuyinImeService).apply {
+                    text = item
+                    setTextColor(p.ink)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    minHeight = (44 * dp).toInt()
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding((12 * dp).toInt(), (6 * dp).toInt(), (6 * dp).toInt(), (6 * dp).toInt())
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    contentDescription = "貼上：$item"
+                    setOnClickListener {
+                        it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                        commit(item)
+                        closePanel()
+                    }
+                })
+                if (!phrasesTab) addView(small("☆", "存成常用語") {
+                    val added = Clips.addPhrase(this@ZhuyinImeService, item)
+                    Toast.makeText(this@ZhuyinImeService, if (added) "已存成常用語" else "常用語裡已經有了", Toast.LENGTH_SHORT).show()
+                })
+                addView(small("✕", "刪除") {
+                    if (phrasesTab) Clips.removePhrase(this@ZhuyinImeService, item) else Clips.remove(this@ZhuyinImeService, item)
+                    renderPanel()
+                })
+            })
+        }
     }
 
     private fun enter() {

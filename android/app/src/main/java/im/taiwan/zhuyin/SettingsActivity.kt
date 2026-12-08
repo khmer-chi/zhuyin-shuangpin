@@ -103,6 +103,18 @@ class SettingsActivity : Activity() {
             setOnCheckedChangeListener { _, on -> Prefs.setShowTones(this@SettingsActivity, on) }
         })
 
+        heading("剪貼簿")
+        body("鍵盤上方的 📋 可以貼上最近複製的文字和常用語。複製紀錄只存在這台手機、1 小時後自動刪除，密碼等敏感內容不記。")
+        col.addView(android.widget.CheckBox(this).apply {
+            text = "記錄複製過的文字"
+            setTextColor(p.ink)
+            isChecked = Prefs.keepClips(this@SettingsActivity)
+            setOnCheckedChangeListener { _, on ->
+                Prefs.setKeepClips(this@SettingsActivity, on)
+                if (!on) Clips.clearRecent(this@SettingsActivity)
+            }
+        })
+
         heading("同步")
         body("在多台裝置間同步學過的詞（端對端加密，可不使用）。")
         syncStatus = TextView(this).apply {
