@@ -10,6 +10,17 @@ protocol KeyboardHost: AnyObject {
     /// Insert plain text (nothing is being composed).
     func insert(_ text: String)
     func deleteBackward()
+    /// Text around the cursor, as much as the host gives (iOS: often just the current paragraph).
+    var textBeforeCursor: String? { get }
+    var textAfterCursor: String? { get }
+    /// Move the cursor by UTF-16 units (negative: left).
+    func moveCursor(by offset: Int)
+}
+
+extension KeyboardHost {
+    var textBeforeCursor: String? { nil }
+    var textAfterCursor: String? { nil }
+    func moveCursor(by offset: Int) {}
 }
 
 enum KeyAction: Equatable {
@@ -21,6 +32,10 @@ enum KeyAction: Equatable {
     case toggleLanguage
     case layer(KeyboardLayer)
     case candidate(Int)
+    /// clear the text before (false) or after (true) the cursor
+    case clear(after: Bool)
+    /// put back what the last clear took, for a few seconds after it
+    case undoClear
 }
 
 enum KeyboardLayer: Equatable {
@@ -36,6 +51,12 @@ final class KeyboardLogic {
     private(set) var layer: KeyboardLayer = .letters
     private(set) var shift = false
     private(set) var candidates: [String] = []
+    /// what the last clear took, while it can still be put back
+    private(set) var cleared: String?
+    /// the cleared text was after the cursor
+    private(set) var clearedAfter = false
+    private var clearGeneration = 0
+    static let undoSeconds: Double = 5
 
     /// Called after every key so the view can redraw (candidates, labels, mode).
     var onChange: (() -> Void)?
@@ -46,6 +67,11 @@ final class KeyboardLogic {
     ]
 
     func tap(_ action: KeyAction) {
+        // anything else typed ends the chance to undo a clear
+        switch action {
+        case .undoClear, .shift, .layer: break
+        default: cleared = nil
+        }
         switch action {
         case .char(let c):
             typeChar(c)
@@ -69,6 +95,10 @@ final class KeyboardLogic {
             shift = false
         case .layer(let l):
             layer = l
+        case .clear(let after):
+            clear(after: after)
+        case .undoClear:
+            undoClear()
         case .candidate(let i):
             if let text = composer.select(i) {
                 host?.commitMarked(text)
@@ -103,6 +133,30 @@ final class KeyboardLogic {
         } else {
             host?.insert(String(c))
         }
+    }
+
+    private func clear(after: Bool) {
+        guard !composer.isComposing, let host,
+              let text = after ? host.textAfterCursor : host.textBeforeCursor, !text.isEmpty else { return }
+        if after { host.moveCursor(by: text.utf16.count) }
+        for _ in text { host.deleteBackward() }
+        cleared = text
+        clearedAfter = after
+        clearGeneration += 1
+        let generation = clearGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.undoSeconds) { [weak self] in
+            guard let self, self.clearGeneration == generation, self.cleared != nil else { return }
+            self.cleared = nil
+            self.onChange?()
+        }
+    }
+
+    private func undoClear() {
+        guard let text = cleared else { return }
+        host?.insert(text)
+        // text from after the cursor goes back with the cursor in front of it
+        if clearedAfter { host?.moveCursor(by: -text.utf16.count) }
+        cleared = nil
     }
 
     private func commit() {

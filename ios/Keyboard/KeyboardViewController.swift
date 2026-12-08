@@ -65,4 +65,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
     func deleteBackward() {
         textDocumentProxy.deleteBackward()
     }
+
+    var textBeforeCursor: String? { textDocumentProxy.documentContextBeforeInput }
+    var textAfterCursor: String? { textDocumentProxy.documentContextAfterInput }
+
+    func moveCursor(by offset: Int) {
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
+    }
 }

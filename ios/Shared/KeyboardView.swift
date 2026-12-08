@@ -154,6 +154,12 @@ final class KeyboardView: UIView {
     private let bar = UIScrollView()
     private let barStack = UIStackView()
     private let hint = UILabel()
+    /// ⇤ 清前 / 清後 ⇥ at the end of the bar while nothing is being typed; the one pressed turns into ↶ 復原
+    private let clearBefore = UIButton(type: .system)
+    private let clearAfter = UIButton(type: .system)
+    /// practice has no text to clear
+    var showsClearKeys = true { didSet { refreshClearKeys(); setNeedsLayout() } }
+    private static let clearKeyWidth: CGFloat = 64
     private var keys: [[KeyCap]] = []
     private var repeatTimer: Timer?
 
@@ -176,6 +182,14 @@ final class KeyboardView: UIView {
         hint.textColor = Palette.muted
         hint.text = "注音雙拼：每個字兩鍵，聲母＋韻母"
         bar.addSubview(hint)
+        for (b, after) in [(clearBefore, false), (clearAfter, true)] {
+            b.backgroundColor = Palette.special
+            b.tintColor = Palette.ink
+            b.titleLabel?.font = .systemFont(ofSize: 15)
+            b.tag = after ? 1 : 0
+            b.addTarget(self, action: #selector(clearTap(_:)), for: .touchUpInside)
+            addSubview(b)
+        }
         logic.onChange = { [weak self] in self?.refresh() }
         rebuild()
     }
@@ -299,7 +313,7 @@ final class KeyboardView: UIView {
             case .enter: cap.setPlain(logic.candidates.isEmpty ? "換行" : "確定", size: 15)
             case .toggleLanguage: cap.setPlain(logic.chinese ? "中" : "英", size: 17)
             case .layer(let l): cap.setPlain(l == .symbols ? "123" : "ㄅㄆㄇ", size: l == .symbols ? 15 : 13)
-            case .candidate: break
+            case .candidate, .clear, .undoClear: break
             }
             if cap === globeKey { cap.setPlain("🌐", size: 18) }
         }
@@ -333,14 +347,36 @@ final class KeyboardView: UIView {
             barStack.addArrangedSubview(b)
         }
         bar.contentOffset = .zero
+        refreshClearKeys()
         setNeedsLayout()
+    }
+
+    private var clearKeysShown: Bool { showsClearKeys && logic.candidates.isEmpty && logic.host != nil }
+
+    private func refreshClearKeys() {
+        let undo = logic.cleared != nil
+        clearBefore.setTitle(undo ? "↶ 復原" : "⇤ 清前", for: .normal)
+        clearAfter.setTitle(undo ? "↶ 復原" : "清後 ⇥", for: .normal)
+        clearBefore.accessibilityLabel = undo ? "復原剛才清除的文字" : "清除游標前的文字"
+        clearAfter.accessibilityLabel = undo ? "復原剛才清除的文字" : "清除游標後的文字"
+        // the other key keeps its place (hidden), so ↶ stays under the finger
+        clearBefore.isHidden = !clearKeysShown || (undo && logic.clearedAfter)
+        clearAfter.isHidden = !clearKeysShown || (undo && !logic.clearedAfter)
+    }
+
+    @objc private func clearTap(_ sender: UIButton) {
+        UIDevice.current.playInputClick()
+        logic.tap(logic.cleared != nil ? .undoClear : .clear(after: sender.tag == 1))
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         let w = bounds.width
+        let clearW = clearKeysShown ? Self.clearKeyWidth * 2 + 1 : 0
         bar.frame = CGRect(x: 0, y: 0, width: w, height: Self.barHeight)
-        hint.frame = CGRect(x: 12, y: 0, width: w - 24, height: Self.barHeight)
+        hint.frame = CGRect(x: 12, y: 0, width: w - 24 - clearW, height: Self.barHeight)
+        clearAfter.frame = CGRect(x: w - Self.clearKeyWidth, y: 0, width: Self.clearKeyWidth, height: Self.barHeight)
+        clearBefore.frame = CGRect(x: w - Self.clearKeyWidth * 2 - 1, y: 0, width: Self.clearKeyWidth, height: Self.barHeight)
         let size = barStack.systemLayoutSizeFitting(CGSize(width: 0, height: Self.barHeight))
         barStack.frame = CGRect(x: 6, y: 0, width: max(size.width, 1), height: Self.barHeight)
         bar.contentSize = CGSize(width: size.width + 12, height: Self.barHeight)

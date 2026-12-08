@@ -16,6 +16,8 @@ final class PreviewHost: ObservableObject, KeyboardHost {
     func deleteBackward() {
         if !committed.isEmpty { committed.removeLast() }
     }
+    // the preview's cursor is always at the end
+    var textBeforeCursor: String? { committed }
 }
 
 struct PreviewScreen: View {
