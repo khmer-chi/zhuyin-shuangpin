@@ -32,6 +32,15 @@ class ZhuyinImeService : InputMethodService() {
     /** ‹ › : previous / next word of the sentence (Shift+Tab / Tab on a computer) */
     private lateinit var prevWord: TextView
     private lateinit var nextWord: TextView
+    /** while nothing is being typed: ⇤ clears the text before the cursor, ⇥ the text after it;
+     *  for a few seconds after, the key pressed turns into ↶ and puts it back */
+    private lateinit var clearBefore: TextView
+    private lateinit var clearAfter: TextView
+    private var cleared: CharSequence? = null
+    /** the undo text was after the cursor */
+    private var clearedAfter = false
+    private val undoTimeout = android.os.Handler(android.os.Looper.getMainLooper())
+    private val endUndo = Runnable { cleared = null; updateClearKey() }
     private var candidates: List<String> = emptyList()
     private var english = false
     /** when shift was last tapped, to turn a quick second tap into caps lock */
@@ -74,12 +83,29 @@ class ZhuyinImeService : InputMethodService() {
         }
         prevWord = arrow("‹", -1)
         nextWord = arrow("›", 1)
+        fun clearKey(after: Boolean) = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextColor(p.ink)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setBackgroundColor(p.keyFn)
+            setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                .apply { marginStart = (1 * dp).toInt() }
+            setOnClickListener {
+                it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                if (cleared != null) undoClear() else clearAround(after)
+            }
+        }
+        clearBefore = clearKey(false)
+        clearAfter = clearKey(true)
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (46 * dp).toInt())
             addView(prevWord)
             addView(stripScroll)
             addView(nextWord)
+            addView(clearBefore)
+            addView(clearAfter)
         }
         keyboard = KeyboardView(this, ::onKey)
         keyboard.setLabels(Native.keyLabels(Native.currentScheme()))
@@ -114,6 +140,7 @@ class ZhuyinImeService : InputMethodService() {
         keyboard.setLabels(labels)
         digitLayout = labels.lines().any { it.isNotEmpty() && it[0].isDigit() }
         Native.cancel()
+        forgetCleared()
         val cls = info.inputType and InputType.TYPE_MASK_CLASS
         val variation = info.inputType and InputType.TYPE_MASK_VARIATION
         val latinOnly = cls == InputType.TYPE_CLASS_TEXT && variation in setOf(
@@ -150,6 +177,8 @@ class ZhuyinImeService : InputMethodService() {
     // ---- keys ----
 
     private fun onKey(k: KeyDef) {
+        // typing anything else ends the chance to undo a clear
+        if (cleared != null && k.kind != Kind.SHIFT && k.kind != Kind.SYMBOLS && k.kind != Kind.LETTERS) forgetCleared()
         when (k.kind) {
             Kind.CHAR -> typeChar(k.value[0])
             Kind.TEXT -> { commitComposition(); commit(k.value) }
@@ -199,6 +228,51 @@ class ZhuyinImeService : InputMethodService() {
         } else {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
         }
+    }
+
+    /** Delete everything before (or after) the cursor, keeping it for ↶. */
+    private fun clearAround(after: Boolean) {
+        val ic = currentInputConnection ?: return
+        val text = if (after) ic.getTextAfterCursor(100_000, 0) else ic.getTextBeforeCursor(100_000, 0)
+        if (text.isNullOrEmpty()) {
+            Toast.makeText(this, if (after) "游標後沒有文字" else "游標前沒有文字", Toast.LENGTH_SHORT).show()
+            return
+        }
+        ic.beginBatchEdit()
+        if (after) ic.deleteSurroundingText(0, text.length) else ic.deleteSurroundingText(text.length, 0)
+        ic.endBatchEdit()
+        cleared = text
+        clearedAfter = after
+        undoTimeout.removeCallbacks(endUndo)
+        undoTimeout.postDelayed(endUndo, 5000)
+        updateClearKey()
+    }
+
+    private fun undoClear() {
+        val text = cleared ?: return
+        // text from after the cursor goes back with the cursor in front of it
+        currentInputConnection?.commitText(text, if (clearedAfter) 0 else 1)
+        forgetCleared()
+    }
+
+    private fun forgetCleared() {
+        undoTimeout.removeCallbacks(endUndo)
+        cleared = null
+        updateClearKey()
+    }
+
+    private fun updateClearKey() {
+        if (!::clearBefore.isInitialized) return
+        val composing = Native.isComposing()
+        val undo = cleared != null
+        // while undo is possible only the key that cleared shows, as ↶
+        clearBefore.text = if (undo) "↶ 復原" else "⇤ 清前"
+        clearBefore.contentDescription = if (undo) "復原剛才清除的文字" else "清除游標前的文字"
+        // the other key keeps its place, so ↶ stays under the finger
+        clearBefore.visibility = when { composing -> View.GONE; undo && clearedAfter -> View.INVISIBLE; else -> View.VISIBLE }
+        clearAfter.text = if (undo) "↶ 復原" else "清後 ⇥"
+        clearAfter.contentDescription = if (undo) "復原剛才清除的文字" else "清除游標後的文字"
+        clearAfter.visibility = when { composing -> View.GONE; undo && !clearedAfter -> View.INVISIBLE; else -> View.VISIBLE }
     }
 
     private fun enter() {
@@ -268,6 +342,7 @@ class ZhuyinImeService : InputMethodService() {
             keyboard.awaitingFinal = Native.awaitingFinal()
         }
         if (::strip.isInitialized) renderStrip()
+        updateClearKey()
     }
 
     private fun renderStrip() {
