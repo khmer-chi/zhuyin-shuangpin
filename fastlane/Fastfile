@@ -2,6 +2,7 @@
 # App Store Connect API key: secrets/asc-api-key.json (gitignored; key id, issuer, path to the .p8).
 #   bundle exec fastlane deliver download_metadata --api_key_path secrets/asc-api-key.json  # pull the live listing
 #   bundle exec fastlane ios metadata      # push fastlane/metadata + fastlane/screenshots to App Store Connect
+#   bundle exec fastlane ios release build:1 version:0.1.2   # submit a build for App Store review (release_notes.txt), released when approved
 #   bundle exec fastlane ios testers build:4 [version:0.1.1]   # give an uploaded build to the 公開測試 group and submit it for beta review
 #     notes: fastlane/metadata/testflight/<version>-<build>.txt (or <build>.txt without version); one build per version in review at a time.
 #     Build numbers restart at 1 for each new MARKETING_VERSION, so pass version: once there is more than one.
@@ -18,6 +19,26 @@ platform :ios do
       skip_binary_upload: true,
       submit_for_review: false,
       overwrite_screenshots: true,
+      force: true,
+      run_precheck_before_submit: false,
+    )
+  end
+
+  desc "Submit an uploaded build for App Store review with the listing text (release notes) in fastlane/metadata; screenshots untouched"
+  lane :release do |options|
+    build = options[:build] or UI.user_error!("usage: fastlane ios release build:<number> version:<x.y.z>")
+    version = options[:version] or UI.user_error!("usage: fastlane ios release build:<number> version:<x.y.z>")
+    deliver(
+      api_key_path: File.expand_path("../secrets/asc-api-key.json", __dir__),
+      app_version: version,
+      build_number: build.to_s,
+      skip_binary_upload: true,
+      skip_screenshots: true,
+      submit_for_review: true,
+      automatic_release: true,
+      submission_information: { add_id_info_uses_idfa: false },
+      # fastlane/metadata also holds testflight/ and android/ notes
+      ignore_language_directory_validation: true,
       force: true,
       run_precheck_before_submit: false,
     )
