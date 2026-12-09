@@ -12,6 +12,12 @@ final class ClipPanel: UIView {
     private let back = UIButton(type: .system)
     private let scroll = UIScrollView()
     private let list = UIStackView()
+    /// 「＋ 把游標前的文字存成常用語」 shows the text first: this is it until 存起來 / 取消
+    private var phraseDraft: String?
+    /// just removed with ✕: shown with 復原 for a few seconds
+    private var removed: (text: String, restore: () -> Void)?
+    private var removedGeneration = 0
+    static let undoSeconds: Double = 5
 
     init(logic: KeyboardLogic, clips: Clips = Clips()) {
         self.logic = logic
@@ -57,6 +63,7 @@ final class ClipPanel: UIView {
 
     @objc func reload() {
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if let r = removed { undoRow(r.text, r.restore) }
         if tabs.selectedSegmentIndex == 0 {
             if !canReadClipboard {
                 note("到「設定 › 一般 › 鍵盤 › 鍵盤 › 注音雙拼」打開「允許完整取用」，才能貼上剪貼簿。常用語不受影響。")
@@ -71,22 +78,44 @@ final class ClipPanel: UIView {
             }
             let recent = clips.recent
             for s in recent {
-                row(s, star: true) { [weak self] in self?.clips.remove(s) }
+                row(s, star: true) { [weak self] in
+                    self?.clips.remove(s)
+                    return { self?.clips.add(s) }
+                }
             }
-            note("貼上過的文字只存在這台手機，1 小時後自動刪除。按 ☆ 存成常用語。")
+            // without full access nothing is kept, so there's nothing to say about keeping it
+            if canReadClipboard {
+                note("貼上過的文字只存在這台裝置，1 小時後自動刪除。按 ☆ 存成常用語。")
+            }
         } else {
-            action("＋ 把游標前的文字存成常用語") { [weak self] in
-                guard let self, let text = self.logic.host?.textBeforeCursor?
-                    .trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
-                self.clips.addPhrase(String(text.suffix(500)))
-                self.reload()
+            if let draft = phraseDraft {
+                confirmDraft(draft)
+            } else {
+                action("＋ 把游標前的文字存成常用語") { [weak self] in
+                    guard let self else { return }
+                    let text = self.logic.host?.textBeforeCursor?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if text.isEmpty {
+                        self.phraseDraft = nil
+                        self.reload()
+                        self.note("游標前沒有文字。先打好一句話再按「＋」。", at: 0)
+                        return
+                    }
+                    self.phraseDraft = String(text.suffix(500))
+                    self.reload()
+                }
             }
             let phrases = clips.phrases
             if phrases.isEmpty {
                 note("還沒有常用語。先打好一句話再按上面的「＋」，或在「剪貼簿」按 ☆。")
             }
-            for s in phrases {
-                row(s, star: false) { [weak self] in self?.clips.removePhrase(s) }
+            for (i, s) in phrases.enumerated() {
+                row(s, star: false) { [weak self] in
+                    self?.clips.removePhrase(s)
+                    return { self?.clips.addPhrase(s, at: i) }
+                }
+            }
+            if !phrases.isEmpty {
+                note(ZspPaths.isKeyboard ? "要修改或排順序，到「注音雙拼」App 的「常用語」。" : "要修改或排順序，到「關於 › 常用語」。")
             }
         }
         setNeedsLayout()
@@ -99,7 +128,72 @@ final class ClipPanel: UIView {
         onClose?()
     }
 
-    private func note(_ text: String) {
+    /// The text to save as a phrase, with 存起來 / 取消.
+    private func confirmDraft(_ draft: String) {
+        note("存成常用語？")
+        let box = UILabel()
+        box.text = draft
+        box.numberOfLines = 4
+        box.lineBreakMode = .byTruncatingHead
+        box.font = .systemFont(ofSize: 15)
+        box.textColor = Palette.ink
+        box.backgroundColor = Palette.key
+        box.layer.cornerRadius = 6
+        box.layer.masksToBounds = true
+        let wrap = UIView()
+        box.translatesAutoresizingMaskIntoConstraints = false
+        wrap.addSubview(box)
+        NSLayoutConstraint.activate([
+            box.leadingAnchor.constraint(equalTo: wrap.leadingAnchor),
+            box.trailingAnchor.constraint(equalTo: wrap.trailingAnchor),
+            box.topAnchor.constraint(equalTo: wrap.topAnchor),
+            box.bottomAnchor.constraint(equalTo: wrap.bottomAnchor),
+            box.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+        ])
+        list.addArrangedSubview(wrap)
+        var save = UIButton.Configuration.filled()
+        save.title = "存起來"
+        save.baseBackgroundColor = Palette.initial
+        save.baseForegroundColor = .white
+        var cancel = UIButton.Configuration.filled()
+        cancel.title = "取消"
+        cancel.baseBackgroundColor = Palette.key
+        cancel.baseForegroundColor = Palette.ink
+        let row = UIStackView(arrangedSubviews: [
+            UIButton(configuration: cancel, primaryAction: UIAction { [weak self] _ in
+                self?.phraseDraft = nil
+                self?.reload()
+            }),
+            UIButton(configuration: save, primaryAction: UIAction { [weak self] _ in
+                guard let self else { return }
+                self.clips.addPhrase(draft)
+                self.phraseDraft = nil
+                self.reload()
+            }),
+        ])
+        row.distribution = .fillEqually
+        row.spacing = 8
+        row.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        list.addArrangedSubview(row)
+    }
+
+    /// 「已刪除…」 with 復原, for `undoSeconds`.
+    private func undoRow(_ text: String, _ restore: @escaping () -> Void) {
+        var cfg = UIButton.Configuration.filled()
+        cfg.title = "已刪除「\(text.prefix(12))\(text.count > 12 ? "…" : "")」・復原"
+        cfg.baseBackgroundColor = Palette.key
+        cfg.baseForegroundColor = Palette.initial
+        cfg.titleLineBreakMode = .byTruncatingMiddle
+        let b = UIButton(configuration: cfg, primaryAction: UIAction { [weak self] _ in
+            restore()
+            self?.removed = nil
+            self?.reload()
+        })
+        b.heightAnchor.constraint(equalToConstant: 44).isActive = true
+        list.addArrangedSubview(b)
+    }
+
+    private func note(_ text: String, at index: Int? = nil) {
         let l = UILabel()
         l.text = text
         l.numberOfLines = 0
@@ -114,7 +208,8 @@ final class ClipPanel: UIView {
             l.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 8),
             l.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -8),
         ])
-        list.addArrangedSubview(wrap)
+        if let index { list.insertArrangedSubview(wrap, at: min(index, list.arrangedSubviews.count)) } else { list.addArrangedSubview(wrap) }
+        setNeedsLayout()
     }
 
     private func action(_ title: String, _ run: @escaping () -> Void) {
@@ -127,8 +222,9 @@ final class ClipPanel: UIView {
         list.addArrangedSubview(b)
     }
 
-    /// One clip or phrase: tap the text to type it; ☆ saves it as a phrase; ✕ removes it.
-    private func row(_ text: String, star: Bool, remove: @escaping () -> Void) {
+    /// One clip or phrase: tap the text to type it; ☆ saves it as a phrase; ✕ removes it
+    /// (`remove` returns how to put it back).
+    private func row(_ text: String, star: Bool, remove: @escaping () -> (() -> Void)) {
         var cfg = UIButton.Configuration.plain()
         cfg.title = text
         cfg.baseForegroundColor = Palette.ink
@@ -159,8 +255,17 @@ final class ClipPanel: UIView {
             }
         }
         small("✕", "刪除") { [weak self] in
-            remove()
-            self?.reload()
+            guard let self else { return }
+            let restore = remove()
+            self.removed = (text, restore)
+            self.removedGeneration += 1
+            let g = self.removedGeneration
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.undoSeconds) { [weak self] in
+                guard let self, self.removedGeneration == g, self.removed != nil else { return }
+                self.removed = nil
+                if !self.isHidden { self.reload() }
+            }
+            self.reload()
         }
         stack.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         list.addArrangedSubview(stack)

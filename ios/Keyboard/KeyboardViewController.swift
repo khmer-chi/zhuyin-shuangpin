@@ -23,14 +23,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
         h.priority = .defaultHigh
         h.isActive = true
         heightConstraint = h
+        // 雙拼 ↔ 注音 on the keyboard: 注音 has five rows
+        keyboard.onPreferredHeightChange = { [weak self] in self?.heightConstraint?.constant = $0 }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        Prefs.keyboardDidAppear(fullAccess: hasFullAccess) // for the app's 開始使用 checklist
+        KeyFeedback.reload()
         // the scheme may have been changed in the app
         let schemeChanged = ZspEngine.syncSchemeFromSettings()
         if schemeChanged { logic.reset() }
-        ZspEngine.reloadUserWords() // words the app synced from other devices
+        ZspEngine.reloadUserWords() // words the app synced from other devices, words forgotten there
         keyboard.globeTarget = self
         keyboard.showsGlobe = needsInputModeSwitchKey
         keyboard.rebuild()
@@ -69,6 +73,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
 
     var textBeforeCursor: String? { textDocumentProxy.documentContextBeforeInput }
     var textAfterCursor: String? { textDocumentProxy.documentContextAfterInput }
+    var returnKeyType: UIReturnKeyType? { textDocumentProxy.returnKeyType }
 
     func moveCursor(by offset: Int) {
         textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)

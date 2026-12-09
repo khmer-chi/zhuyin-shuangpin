@@ -90,11 +90,15 @@ enum ZspEngine {
 
     /// Take in user.json as the other process left it (the app saves words downloaded by
     /// 同步 there). In a keyboard without full access, also the App Group copy if readable.
+    /// Then apply what either process forgot (see Tombstones).
     static func reloadUserWords() {
         guard started else { return }
-        var urls = [ZspPaths.userDir]
-        if let g = ZspPaths.groupDir, g != ZspPaths.userDir { urls.append(g) }
-        for u in urls { zsp_merge_user_file(u.appendingPathComponent("user.json").path) }
+        if !Tombstones.skipMerge {
+            var urls = [ZspPaths.userDir]
+            if let g = ZspPaths.groupDir, g != ZspPaths.userDir { urls.append(g) }
+            for u in urls { zsp_merge_user_file(u.appendingPathComponent("user.json").path) }
+        }
+        Tombstones.applyAfterMerge()
     }
 
     /// Take ownership of a string returned by the core.
@@ -175,4 +179,18 @@ final class Composer {
     func select(_ i: Int) -> String? { ZspEngine.take(zsp_session_select(s, UInt32(i))) }
 
     func commit() -> String { ZspEngine.take(zsp_session_commit(s)) ?? "" }
+
+    /// One letter per candidate (same limit as `candidates`): "s" the whole sentence,
+    /// "l" a word the user taught, "w" anything else.
+    func candidateKinds(limit: Int = 60) -> [Character] {
+        Array(ZspEngine.take(zsp_session_candidate_kinds(s, UInt32(limit))) ?? "")
+    }
+
+    /// The keys out of `keys` this composition would take now.
+    func acceptedKeys(_ keys: String) -> Set<Character> {
+        Set(ZspEngine.take(zsp_session_accepted_keys(s, keys)) ?? keys)
+    }
+
+    /// Forget the learned candidate `i`; true if it was a learned word.
+    func forget(_ i: Int) -> Bool { zsp_session_forget(s, UInt32(i)) == 1 }
 }

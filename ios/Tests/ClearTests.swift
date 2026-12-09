@@ -58,13 +58,35 @@ final class ClearTests: XCTestCase {
         XCTAssertEqual(host.cursor, 2)
     }
 
-    func testTypingEndsUndo() {
+    func testTypingKeepsUndoAndPutsTextBackInFront() {
         let (host, logic) = setUp("abc", cursor: 3)
         logic.tap(.clear(after: false))
-        logic.tap(.enter)
-        XCTAssertNil(logic.cleared)
+        logic.tap(.char(","))
+        XCTAssertTrue(logic.canUndoClear, "typing after a clear keeps 復原")
         logic.tap(.undoClear)
-        XCTAssertEqual(host.text, "\n")
+        XCTAssertEqual(host.text, "abc，")
+        XCTAssertEqual(host.cursor, 4)
+        XCTAssertNil(logic.cleared)
+    }
+
+    func testUndoAfterClearAfterAndTyping() {
+        let (host, logic) = setUp("ab|cd", cursor: 2)
+        logic.tap(.clear(after: true))
+        XCTAssertEqual(host.text, "ab")
+        logic.tap(.char("!"))
+        logic.tap(.undoClear)
+        XCTAssertEqual(host.text, "ab！|cd")
+        XCTAssertEqual(host.cursor, 3)
+    }
+
+    func testUndoHiddenWhenTextMovedOn() {
+        let (host, logic) = setUp("abc", cursor: 3)
+        logic.tap(.clear(after: false))
+        host.text = "xyz"   // e.g. the user moved to another field
+        host.cursor = 1
+        XCTAssertFalse(logic.canUndoClear)
+        logic.tap(.undoClear)
+        XCTAssertEqual(host.text, "xyz")
     }
 
     func testNothingToClear() {
