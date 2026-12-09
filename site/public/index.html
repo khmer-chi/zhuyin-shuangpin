@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>注音雙拼｜每個字只按兩下的注音輸入法</title>
-<meta name="description" content="給注音使用者的雙拼輸入法：每個字兩鍵、畫面照樣顯示注音、選字會學習、資料留在自己的裝置。支援自然碼、小鶴、微軟雙拼與大千式鍵位，也能切成一般注音。">
+<meta name="description" content="給注音使用者的雙拼輸入法：每個字兩鍵、按鍵上標注音、整句自動選字並記住你選的詞、鍵盤不連網路。支援自然碼、小鶴、微軟雙拼與大千式鍵位，也能切成一般注音。">
 <meta property="og:title" content="注音雙拼">
 <meta property="og:description" content="每個字只按兩下的注音輸入法。">
 <meta property="og:image" content="https://zhuyin.taiwan.im/icon.webp">
@@ -23,6 +23,10 @@
 .hero h1 em { font-style: normal; color: var(--accent); }
 .hero .lede { margin-top: 18px; font-size: 18px; color: var(--muted); max-width: 34em; }
 .hero .cta { margin-top: 28px; display: flex; gap: 12px; flex-wrap: wrap; }
+.hero .props { margin: 22px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; max-width: 34em; }
+.hero .props li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; font-size: 16px; }
+.hero .props li::before { content: "✓"; color: var(--ok); font-weight: 700; }
+.hero .props b { font-weight: 700; }
 .demo { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 26px 24px; display: grid; gap: 18px; min-width: 0; }
 .demo .row { display: grid; grid-template-columns: 64px 1fr; align-items: center; gap: 12px; }
 .demo .lbl { font-size: 13px; color: var(--muted); }
@@ -104,9 +108,14 @@ section > .wrap > header p { color: var(--muted); }
     <div class="wrap">
       <div>
         <h1>注音，<br>一個字<br><em>只按兩下</em>。</h1>
-        <p class="lede">注音雙拼把聲母放在第一鍵、介音和韻母合成第二鍵。打字時畫面照樣顯示注音，選字會記住你的習慣，資料只存在你自己的電腦裡。</p>
+        <p class="lede">注音雙拼把聲母放在第一鍵、介音和韻母合成第二鍵。按鍵上直接標注音，不用學拼音。</p>
+        <ul class="props">
+          <li><span><b>一個字只按兩下</b>：「中」是 ㄓ＋ㄨㄥ，聲調可以不打。</span></li>
+          <li><span><b>整句自動選字，會記住你選的詞</b>：選過一次，下次就排在前面。</span></li>
+          <li><span><b>鍵盤不連網路</b>：學過的詞只存在你自己的手機或電腦裡（同步是選用的，而且先加密）。</span></li>
+        </ul>
         <div class="cta">
-          <a class="btn" href="#download">下載</a>
+          <a class="btn" id="cta-dl" href="#download">下載</a>
           <a class="btn ghost" href="/practice">先在網頁上練習</a>
         </div>
       </div>
@@ -130,7 +139,7 @@ section > .wrap > header p { color: var(--muted); }
         <div><span class="n">ㄅㄆㄇ</span><h3>畫面照樣是注音</h3><p>按鍵換了位置，看到的還是注音，不用學拼音。</p></div>
         <div><span class="n">5 種</span><h3>五種鍵位可選</h3><p>自然碼、小鶴、微軟雙拼與大千式雙拼，還有一般的注音（大千）模式，隨時切換，學過的字詞每種鍵位都通用。</p></div>
         <div><span class="n">練習</span><h3>App 內建練習</h3><p>手機 App 照你選的鍵位出題，按錯會標出該按的鍵，「弱點」模式專練常錯的鍵。網頁上也有 <a href="/practice">練習頁</a>。</p></div>
-        <div><span class="n">本機</span><h3>資料留在你的裝置</h3><p>選字、學詞都在本機運算，不會上傳你打的內容。</p></div>
+        <div><span class="n">本機</span><h3>鍵盤不連網路</h3><p>選字、學詞都在你的手機或電腦上運算，不會上傳你打的內容。只有你自己打開同步才會連線，而且先加密。</p></div>
       </div>
     </div>
   </section>
@@ -141,29 +150,29 @@ section > .wrap > header p { color: var(--muted); }
         <h2>下載</h2>
         <p>輸入法本身免費。跨裝置同步學過的字詞是選用的付費方案：年繳 NT$390（首次訂閱免費試用 1 個月）或月繳 NT$39。詞庫在你的裝置上加密後才上傳，伺服器看不到內容。</p>
       </header>
-      <div class="dl">
-        <article>
-          <h3>macOS <span class="tag">測試中</span></h3>
-          <p>支援 Apple 晶片的 Mac（macOS 13 以上）。安裝檔經過 Apple 公證，點兩下就能安裝，不用管理者密碼。<a href="/download/ZhuyinShuangpin.pkg">下載 Mac 版（0.1.2，14 MB）</a></p>
-          <p>裝好後點選單列的輸入法圖示，切換到「注音雙拼」（ㄓ）。想用 Caps Lock 切換 ABC，第一次安裝後要登出再登入一次。</p>
-        </article>
-        <article>
-          <h3>Windows <span class="tag">開發中</span></h3>
-          <p>Windows 10／11 版本開發中，使用同一套選字核心與鍵位。</p>
-        </article>
-        <article>
+      <div class="dl" id="dl-list">
+        <article id="dl-ios">
           <h3>iPhone／iPad <span class="tag live">已上架</span></h3>
           <p>免費下載：<a href="https://apps.apple.com/tw/app/id6842250033">App Store「注音雙拼」</a>。按鍵上會直接標出雙拼對應的注音。App 裡有「練習」分頁，不用先加入鍵盤就能練鍵位。</p>
           <p class="fine">想先試新功能，可以<a href="https://testflight.apple.com/join/vq3vPTZ3">加入 TestFlight 測試</a>。</p>
         </article>
-        <article>
-          <h3>Android <span class="tag">徵測試員</span></h3>
-          <p>Google Play 版本正在封閉測試，需要 12 位測試員幫忙用 14 天（目前 4／12）。用手機登入 Google Play 的同一個帳號，兩步就能加入，不用等我們：</p>
+        <article id="dl-android">
+          <h3>Android <span class="tag">封閉測試中</span></h3>
+          <p>Google Play 版本正在封閉測試，歡迎加入。用手機登入 Google Play 的同一個帳號，兩步就能加入，不用等我們：</p>
           <p class="signup">
             <a class="btn" href="https://groups.google.com/g/zhuyin-testers">① 加入測試群組</a>
             <a class="btn" href="https://play.google.com/apps/testing/im.taiwan.zhuyin">② 成為測試人員並下載</a>
           </p>
           <p class="fine">第 ① 步按「加入群組」，第 ② 步按「成為測試人員」，再點頁面上的「download it on Google Play」安裝。剛加入時 Play 可能顯示「找不到項目」，等幾十分鐘再開第 ② 步的連結就好。裝好之後請保留 14 天。按鍵同樣標出注音，設定頁有「練習打字」。啟用鍵盤時 Android 會跳「可能收集你輸入的所有文字」的警告，這是系統對所有非內建鍵盤的固定提醒，按「確定」即可。你打的字不會上傳，密碼欄位會自動切成英文、不會記下來。</p>
+        </article>
+        <article id="dl-mac">
+          <h3>macOS <span class="tag">測試中</span></h3>
+          <p>只支援 Apple 晶片（M1 以後）的 Mac，macOS 13 以上；Intel Mac 目前不能用。安裝檔經過 Apple 公證，點兩下就能安裝，不用管理者密碼。<a href="/download/ZhuyinShuangpin.pkg">下載 Mac 版（0.1.2，14 MB）</a></p>
+          <p>裝好後點選單列的輸入法圖示，切換到「注音雙拼」（ㄓ）。想用 Caps Lock 切換 ABC，第一次安裝後要登出再登入一次。</p>
+        </article>
+        <article id="dl-win">
+          <h3>Windows <span class="tag">開發中</span></h3>
+          <p>Windows 10／11 版本開發中，使用同一套選字核心與鍵位。</p>
         </article>
       </div>
     </div>
@@ -247,14 +256,20 @@ section > .wrap > header p { color: var(--muted); }
     <div class="wrap">
       <header><h2>常見問題</h2></header>
       <div class="faq">
+        <details><summary>跟手機內建的注音比，好在哪？</summary><p>內建注音的常用字大多要按三、四下（聲母、介音、韻母、聲調），注音雙拼固定兩下：第一鍵聲母，第二鍵介音加韻母，聲調可以不打。按鍵上照樣標注音，整句打完自動選字，你選過的詞會記住、下次排在前面。代價是要先記鍵位，剛開始會比較慢。</p></details>
+        <details><summary>跟追音（三碼一鍵）比較呢？</summary><p>兩個都是讓注音少按幾下的方法，取捨不同。注音雙拼每個字固定兩碼（聲母＋韻母），注音直接標在鍵上、照著看就能打；追音是三碼，可以用 <kbd>Shift</kbd>＋數字加聲調。注音雙拼也能在字後按 <kbd>Shift</kbd>＋數字補聲調，手機則按字母上面那排 ˉ ˊ ˇ ˋ ˙。哪個順手因人而異，兩個都試試看最準。</p></details>
+        <details><summary>要多久才學得會？</summary><p>剛開始會比較慢，這很正常。每天練 3 分鐘，大約一兩週就順手。<a href="/practice">練習頁</a>分成關卡，先練最常用的韻母，每關多 6 個；手機 App 裡也有練習，不用先加入鍵盤。卡住的時候也可以先切回「注音（大千）」模式照常打字。</p></details>
         <details><summary>還沒學雙拼，可以先用一般注音嗎？</summary><p>可以。鍵位方案選「注音（大千）」，就跟一般注音輸入法一樣一鍵一個符號：空白是一聲（再按一次送出），選字用 <kbd>Shift</kbd>＋數字。之後想練雙拼再切回來，學過的字詞兩邊通用。</p></details>
         <details><summary>我只會注音，不會拼音，可以用嗎？</summary><p>可以。鍵位是從拼音雙拼來的，但你只要記「哪個注音在哪個鍵」，畫面上看到的都是注音。練習頁的鍵位圖直接標注音。</p></details>
-        <details><summary>鍵位記不住，有地方可以練嗎？</summary><p>有兩個地方：網頁上的 <a href="/practice">練習頁</a>，以及手機 App 裡的練習（iPhone 在「練習」分頁，Android 在設定頁的「練習打字」）。App 會照你選的鍵位出題，有單字、詞語、弱點三種模式；按錯時會標出該按的鍵，並記下哪些鍵常錯，「弱點」模式就專挑用到這些鍵的字來練。紀錄只存在手機上。</p></details>
+        <details><summary>鍵位記不住，有地方可以練嗎？</summary><p>有兩個地方：網頁上的 <a href="/practice">練習頁</a>（分關卡，從最常用的韻母開始，每天 3 分鐘就好），以及手機 App 裡的練習（iPhone 在「練習」分頁，Android 在設定頁的「練習打字」）。App 會照你選的鍵位出題，有單字、詞語、弱點三種模式；按錯時會標出該按的鍵，並記下哪些鍵常錯，「弱點」模式就專挑用到這些鍵的字來練。紀錄只存在手機上。</p></details>
         <details><summary>沒有聲母的字（例如「安」「我」）怎麼打？</summary><p>第一鍵用該鍵位方案規定的零聲母鍵。以自然碼為例：ㄚ 打 <kbd>a</kbd><kbd>a</kbd>、ㄢ 打 <kbd>a</kbd><kbd>n</kbd>，ㄨㄛ「我」打 <kbd>w</kbd><kbd>o</kbd>。練習頁可以查每個字的按法。</p></details>
         <details><summary>聲調一定要打嗎？</summary><p>不用。大多數情況系統會從前後文選對字；遇到同音字太多時，在字後面按 <kbd>Shift</kbd>＋數字補上聲調就好；手機按字母上面那排 ˉ ˊ ˇ ˋ ˙。</p></details>
         <details><summary>打字時為什麼顯示注音，不是中文字？</summary><p>跟一般注音輸入法一樣：打字時組字區顯示注音，選了字才變成中文字。第一個候選字就是按 <kbd>Space</kbd> 會送出的整句，可以先看一眼再送出。</p></details>
         <details><summary>詞庫沒有我要的詞，怎麼加？</summary><p>一個字一個字選就好。例如打 ㄧㄡ ㄏㄨㄚ，先選「優」再選「化」，送出之後「優化」就記成一個詞，下次會直接出現。連續選的字最多記六個字一組。</p></details>
-        <details><summary>會上傳我打的字嗎？</summary><p>不會。選字和學詞都在你的電腦上進行。手機 App 可以自己選擇開啟跨裝置同步，學過的字詞在你的裝置上先加密再上傳，伺服器看不到內容。</p></details>
+        <details><summary>會上傳我打的字嗎？</summary><p>不會。鍵盤不連網路，選字和學詞都在你的手機或電腦上進行。跨裝置同步要你自己打開，學過的字詞在你的裝置上先加密再上傳，伺服器看不到內容。</p></details>
+        <details><summary>iPhone 的「完整取用」和 Android 的隱私警告是什麼意思？</summary><p>這是系統對所有第三方鍵盤的固定提醒，不代表注音雙拼會收集你打的字。iPhone：不開「完整取用」也能打字和學詞；開了才能用剪貼簿貼上、讓 App 讀得到鍵盤學過的詞（管理、同步），以及按鍵觸覺回饋。Android：啟用鍵盤時會跳「可能收集你輸入的所有文字」，按「確定」即可；密碼欄位會自動切成英文、不會記下來。</p></details>
+        <details><summary>學錯的詞怎麼刪？</summary><p>手機上長按那個候選字，選「忘記」；電腦上在候選列表按 <kbd>Option</kbd>／<kbd>Alt</kbd>＋數字。也可以到 App 裡的「學過的詞」逐一刪除，或全部重設。</p></details>
+        <details><summary>Mac 版可以裝在 Intel Mac 上嗎？</summary><p>目前不行。Mac 版只支援 Apple 晶片（M1 以後）的 Mac，macOS 13 以上。</p></details>
         <details><summary>要付費嗎？</summary><p>輸入法免費。跨裝置同步是選用的付費方案（年繳 NT$390，首次訂閱免費試用 1 個月；或月繳 NT$39），不買也能完整使用輸入法。</p></details>
       </div>
     </div>
@@ -318,6 +333,23 @@ tabs.forEach((t, i) => {
   });
 });
 if (/Windows/.test(navigator.userAgent)) selectTab(tabs[1]), window.scrollTo(0, 0);
+
+// Put the visitor's platform first in 下載 (default order: iPhone, Android, Mac, Windows).
+function platformOf(ua, touch) {
+  if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && touch > 1)) return "ios";   // iPadOS reports a Mac UA
+  if (/Android/.test(ua)) return "android";
+  return "desktop";
+}
+(() => {
+  const p = platformOf(navigator.userAgent, navigator.maxTouchPoints || 0);
+  const order = { ios: ["dl-ios", "dl-android", "dl-mac", "dl-win"], android: ["dl-android", "dl-ios", "dl-mac", "dl-win"], desktop: ["dl-mac", "dl-ios", "dl-android", "dl-win"] }[p];
+  const list = $("dl-list");
+  order.forEach(id => list.appendChild($(id)));
+  const cta = $("cta-dl");
+  if (p === "ios") { cta.href = "https://apps.apple.com/tw/app/id6842250033"; cta.textContent = "App Store 免費下載"; }
+  else if (p === "android") { cta.href = "#dl-android"; cta.textContent = "加入 Android 測試"; }
+  else if (/Macintosh/.test(navigator.userAgent)) { cta.href = "#dl-mac"; cta.textContent = "下載 Mac 版"; }
+})();
 </script>
 </body>
 </html>

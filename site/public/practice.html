@@ -72,6 +72,7 @@ main > * { min-width: 0; }
 .key .ini { font-size: max(12px, calc(var(--kw) * .3)); font-weight: 700; color: var(--init-c); text-align: center; line-height: 1.1; align-self: center; }
 .key .fin { font-size: max(8px, calc(var(--kw) * .15)); color: var(--fin-c); text-align: center; line-height: 1.15; word-break: keep-all; overflow: hidden; max-height: 2.4em; }
 .key.unused { opacity: .38; }
+.key.heat { background: var(--heat); }
 .key.hint { background: var(--hl); border-color: var(--accent); }
 .key.wrong { background: var(--accent); }
 .key.wrong .cap, .key.wrong .ini, .key.wrong .fin { color: var(--accent-ink); }
@@ -87,6 +88,21 @@ main > * { min-width: 0; }
 .howto { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .howto div { border-left: 3px solid var(--line); padding: 2px 0 2px 14px; font-size: 15px; color: var(--muted); }
 .howto b { color: var(--ink); display: block; font-size: 16px; }
+
+/* levels, daily goal */
+.preface { color: var(--ink) !important; border-left: 3px solid var(--accent); padding-left: 12px; }
+.panel { display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px; background: var(--surface); }
+.panel[hidden] { display: none; }
+.panel-row { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; justify-content: space-between; }
+.levels button:disabled { opacity: .4; cursor: not-allowed; }
+.finals { font-size: 15px; color: var(--muted); }
+.finals b { color: var(--fin-c); font-weight: 700; }
+.bar { height: 6px; border-radius: 999px; background: var(--slot); overflow: hidden; flex: 1 1 160px; min-width: 120px; }
+.bar i { display: block; height: 100%; width: 0; background: var(--ok); transition: width .2s; }
+.small { font-size: 14px; color: var(--muted); }
+.small b { color: var(--ink); font-variant-numeric: tabular-nums; }
+.daily { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
+.heat-legend i { width: 28px !important; background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 45%, var(--key)), var(--key), color-mix(in srgb, var(--ok) 45%, var(--key))); }
 </style>
 </head>
 <body>
@@ -100,6 +116,7 @@ main > * { min-width: 0; }
 <main class="wrap">
   <section class="intro">
     <h1>雙拼練習</h1>
+    <p class="preface">剛開始會比較慢，每天練 3 分鐘，約一兩週就順手。</p>
     <p>每個字只按<b>兩個鍵</b>：第一鍵是<b>聲母</b>，第二鍵是<b>韻母</b>（介音和韻母合在同一個鍵）。聲調可以不打，系統會從前後文猜。下面的鍵盤圖<span style="color:var(--init-c)">紅字</span>是聲母、<span style="color:var(--fin-c)">藍字</span>是韻母。</p>
     <p>練習時請先把電腦切到<b>英文輸入</b>，直接用實體鍵盤打；手機可以直接點鍵盤圖。</p>
   </section>
@@ -110,6 +127,23 @@ main > * { min-width: 0; }
     <label class="toggle"><input type="checkbox" id="hint" checked> 提示下一鍵</label>
   </div>
 
+  <section class="panel" aria-label="今天的練習">
+    <div class="daily small">
+      <span>今天 <b id="d-today">0:00</b>／3:00</span>
+      <span class="bar" aria-hidden="true"><i id="d-bar"></i></span>
+      <span>連續 <b id="d-streak">0</b> 天達標</span>
+    </div>
+  </section>
+
+  <section class="panel" id="level-panel" aria-label="關卡">
+    <div class="panel-row">
+      <div><span class="seg-label">關卡</span><span class="seg levels" id="levels" role="group" aria-label="選擇關卡"></span></div>
+      <span class="small" id="lv-progress"></span>
+    </div>
+    <div class="finals" id="lv-finals"></div>
+    <div class="small">聲母一開始全開；每關多 6 個韻母（依常用字出現的多寡排序）。最近 20 題正確率達 90% 就解鎖下一關，已解鎖的關卡可以隨時回去練。</div>
+  </section>
+
   <section class="drill" aria-label="練習區">
     <div class="target" id="target" aria-live="polite"><span style="color:var(--muted)">載入中…</span></div>
     <div class="notice" id="notice"></div>
@@ -118,7 +152,8 @@ main > * { min-width: 0; }
         <div class="stat"><b id="s-speed">0</b><span>字／分鐘</span></div>
         <div class="stat"><b id="s-acc">—</b><span>正確率</span></div>
         <div class="stat"><b id="s-streak">0</b><span>連續全對</span></div>
-        <div class="stat"><b id="s-best">0</b><span>最佳紀錄</span></div>
+        <div class="stat"><b id="s-best">0</b><span>最多連續全對</span></div>
+        <div class="stat"><b id="s-bestspeed">0</b><span>你的最佳速度</span></div>
       </div>
       <button class="skip" id="skip" type="button">換一個（Enter）</button>
     </div>
@@ -127,7 +162,7 @@ main > * { min-width: 0; }
   <section class="kb-wrap" aria-labelledby="kb-h">
     <div class="kb-head">
       <h2 id="kb-h">鍵位圖</h2>
-      <div class="legend"><span><i style="background:var(--init-c)"></i>聲母</span><span><i style="background:var(--fin-c)"></i>韻母</span></div>
+      <div class="legend"><span><i style="background:var(--init-c)"></i>聲母</span><span><i style="background:var(--fin-c)"></i>韻母</span><span class="heat-legend"><i></i>熟練度（紅＝常錯、綠＝熟）</span></div>
     </div>
     <div class="kb-scroll"><div class="kb" id="kb"></div></div>
   </section>
@@ -144,17 +179,102 @@ main > * { min-width: 0; }
       <div><b>ㄓㄔㄕㄖㄗㄘㄙ 單獨成字</b><span id="tip-zh"></span></div>
       <div><b>聲調可以不打</b>需要時在字後按 <kbd>Shift</kbd>＋數字（1–5）指定，例如分辨「中」和「重」。</div>
       <div><b>先求準，再求快</b>正確率穩定在 95% 以上再關掉「提示下一鍵」。</div>
+      <div><b>熟練度會慢慢淡掉</b>鍵盤圖的顏色是每個鍵的熟練度：答對加分、答錯扣分，幾天沒練會慢慢回到中間。「弱點」模式也一樣，最近常錯的鍵優先出。</div>
     </div>
   </section>
 </main>
 
 <footer><div class="wrap"><span id="credit"></span><span>鍵位：自然碼、小鶴、微軟雙拼依 RIME rime-double-pinyin 公開規則換算為注音；大千式為本專案設計。</span></div></footer>
 
+<script id="practice-logic">
+// Pure practice logic (no DOM, no storage) so it can be tested with node.
+const PracticeLogic = (() => {
+  const INITIALS = 'ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙ';
+  const PER_LEVEL = 6, PASS_COUNT = 20, PASS_ACC = 0.9;
+  const DAY_MS = 86400000, GOAL_MS = 3 * 60000;
+  const MASTERY_HALF_LIFE = 7 * DAY_MS, ERROR_HALF_LIFE = 3 * DAY_MS;
+  const bare = z => z.replace(/[ˊˇˋ˙ˉ]/g, '');
+  // the final (韻母, with medial) of one syllable; '' for 之/吃/思… that are an initial alone
+  const finalOf = z => { const b = bare(z); return INITIALS.includes(b[0]) ? b.slice(1) : b; };
+  const finalsOfEntry = e => e[1].trim().split(/\s+/).map(finalOf);
+  // finals ordered by how often they occur; the char list is frequency-ordered, so weight by 1/rank
+  function rankFinals(chars) {
+    const score = new Map(), first = new Map();
+    chars.forEach((e, i) => finalsOfEntry(e).forEach(f => {
+      score.set(f, (score.get(f) || 0) + 1 / (i + 1));
+      if (!first.has(f)) first.set(f, i);
+    }));
+    return [...score.keys()].sort((a, b) => score.get(b) - score.get(a) || first.get(a) - first.get(b));
+  }
+  const levelCount = ranked => Math.max(1, Math.ceil(ranked.length / PER_LEVEL));
+  const levelFinals = (ranked, level) => ranked.slice(0, PER_LEVEL * level);
+  const newFinals = (ranked, level) => ranked.slice(PER_LEVEL * (level - 1), PER_LEVEL * level);
+  function levelPool(chars, ranked, level) {
+    const open = new Set(levelFinals(ranked, level)), fresh = new Set(newFinals(ranked, level));
+    const all = chars.filter(e => finalsOfEntry(e).every(f => open.has(f)));
+    return { all, fresh: level > 1 ? all.filter(e => finalsOfEntry(e).some(f => fresh.has(f))) : all };
+  }
+  // progress: { unlocked: n, levels: { [n]: [[keys, good], …last 20 questions] } }
+  const emptyProgress = () => ({ unlocked: 1, levels: {} });
+  function levelStatus(progress, level) {
+    const recent = (progress.levels && progress.levels[level]) || [];
+    const keys = recent.reduce((s, r) => s + r[0], 0), good = recent.reduce((s, r) => s + r[1], 0);
+    const acc = keys ? good / keys : 0;
+    return { done: recent.length, acc, passed: recent.length >= PASS_COUNT && acc >= PASS_ACC };
+  }
+  // record one finished question; returns { progress, unlockedNow } (unlockedNow = the new level number or 0)
+  function recordQuestion(progress, level, keys, good, total) {
+    const p = { unlocked: progress.unlocked || 1, levels: { ...(progress.levels || {}) } };
+    p.levels[level] = [...(p.levels[level] || []), [keys, good]].slice(-PASS_COUNT);
+    let unlockedNow = 0;
+    if (levelStatus(p, level).passed && level >= p.unlocked && level < total) { p.unlocked = level + 1; unlockedNow = level + 1; }
+    return { progress: p, unlockedNow };
+  }
+  // exponential decay towards 0
+  const decay = (v, dt, half) => v * Math.pow(0.5, Math.max(0, dt) / half);
+  const valueAt = (rec, now, half) => rec ? decay(rec.v, now - rec.t, half) : 0;
+  // per-key mastery: correct +1, wrong −2
+  function updateMastery(map, key, correct, now) {
+    const v = valueAt(map[key], now, MASTERY_HALF_LIFE) + (correct ? 1 : -2);
+    return { ...map, [key]: { v: Math.round(v * 1000) / 1000, t: now } };
+  }
+  // per-key error score for 弱點: wrong +1, correct shaves a little off; both decay
+  function updateError(map, key, correct, now) {
+    let v = valueAt(map[key], now, ERROR_HALF_LIFE);
+    v = correct ? Math.max(0, v - 0.25) : v + 1;
+    const out = { ...map };
+    if (v < 0.01) delete out[key]; else out[key] = { v: Math.round(v * 1000) / 1000, t: now };
+    return out;
+  }
+  const scoresAt = (map, now, half) => Object.fromEntries(Object.entries(map).map(([k, r]) => [k, valueAt(r, now, half)]));
+  const masteryAt = (map, now) => scoresAt(map, now, MASTERY_HALF_LIFE);
+  const errorsAt = (map, now) => scoresAt(map, now, ERROR_HALF_LIFE);
+  // heat: −1 (red, often wrong) … 0 … +1 (green, well known)
+  const heat = v => v >= 0 ? Math.min(v / 15, 1) : -Math.min(-v / 6, 1);
+  // daily goal
+  const dayKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  function streakDays(daily, today) {
+    // consecutive days that reached 3 minutes, ending today (or yesterday if today isn't done yet)
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    if ((daily[dayKey(d)] || 0) < GOAL_MS) d.setDate(d.getDate() - 1);
+    let n = 0;
+    while ((daily[dayKey(d)] || 0) >= GOAL_MS) { n++; d.setDate(d.getDate() - 1); }
+    return n;
+  }
+  function pruneDaily(daily, today, keep = 60) {
+    const cut = new Date(today.getFullYear(), today.getMonth(), today.getDate() - keep);
+    return Object.fromEntries(Object.entries(daily).filter(([k]) => k >= dayKey(cut)));
+  }
+  return { INITIALS, PER_LEVEL, PASS_COUNT, PASS_ACC, GOAL_MS, bare, finalOf, finalsOfEntry, rankFinals, levelCount, levelFinals, newFinals,
+    levelPool, emptyProgress, levelStatus, recordQuestion, decay, updateMastery, updateError, masteryAt, errorsAt, heat, dayKey, streakDays, pruneDaily };
+})();
+if (typeof module !== 'undefined') module.exports = PracticeLogic;
+</script>
 <script>
 const ROWS = ['1234567890-'.split(''), 'qwertyuiop'.split(''), 'asdfghjkl;'.split(''), 'zxcvbnm,./'.split('')];
 const SCHEME_NAMES = { ziranma: '自然碼', xiaohe: '小鶴', mspy: '微軟', daqian: '大千式' };
-const MODES = { chars: '單字', words: '詞語', weak: '弱點' };
-const INITIALS = 'ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙ';
+const MODES = { levels: '關卡', chars: '單字', words: '詞語', weak: '弱點' };
+const L = PracticeLogic, INITIALS = L.INITIALS;
 const $ = id => document.getElementById(id);
 const store = {
   get(k, d) { try { const v = localStorage.getItem('zsp-' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -163,14 +283,17 @@ const store = {
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 let SCHEMES = {}, DATA = { chars: [], words: [] };
-let schemeId = store.get('scheme', 'ziranma'), mode = store.get('mode', 'chars');
+let schemeId = store.get('scheme', 'ziranma'), mode = store.get('mode', 'levels');
+if (!MODES[mode]) mode = 'levels';
+let RANKED = [], level = 1;   // finals by frequency; current level
 let cfg, codesOf;          // current scheme and zhuyin → accepted codes (first = canonical)
-let item = null;           // { text, syls: [{han, zy, show, codes}], si, prefix, missed }
-let flashTimer = null;
+let item = null;           // { text, syls: [{han, zy, show, codes}], si, prefix, missed, keys, good }
+let flashTimer = null, pendingNotice = '';   // pendingNotice survives the switch to the next question
 const stats = { keys: 0, good: 0, chars: 0, active: 0, last: 0, streak: 0 };
+const SPEED_MIN_CHARS = 30;   // a personal best speed needs at least this many characters in the session
 
 /* ---------- scheme ---------- */
-function bare(z) { return z.replace(/[ˊˇˋ˙ˉ]/g, ''); }
+const bare = L.bare;
 function display(z) { return z.includes('˙') ? '˙' + z.replace('˙', '') : z; }
 function buildCodes(c) {
   const map = new Map();
@@ -196,7 +319,8 @@ function setScheme(id) {
   if (!SCHEMES[id]) id = 'ziranma';
   schemeId = id; store.set('scheme', id);
   cfg = SCHEMES[id]; codesOf = buildCodes(cfg);
-  renderSegs(); renderZero(); nextItem();
+  level = Math.min(store.get('level-' + schemeId, 1), progress().unlocked);
+  renderSegs(); renderZero(); renderLevel(); nextItem();
 }
 
 /* ---------- items ---------- */
@@ -210,9 +334,16 @@ function makeItem(text, zhuyin) {
     if (!codes) return null;
     syls.push({ han: chars[i], zy, show: display(parts[i]), codes });
   }
-  return { text, syls, si: 0, prefix: '', missed: false };
+  return { text, syls, si: 0, prefix: '', missed: false, keys: 0, good: 0 };
 }
-function misses() { return store.get('miss-' + schemeId, {}); }
+function progress() { return store.get('levels-' + schemeId, L.emptyProgress()); }
+function mastery() { return store.get('mastery-' + schemeId, {}); }
+function errors() { return store.get('errors-' + schemeId, {}); }
+function recordKey(key, correct) {
+  const now = Date.now();
+  store.set('mastery-' + schemeId, L.updateMastery(mastery(), key, correct, now));
+  store.set('errors-' + schemeId, L.updateError(errors(), key, correct, now));
+}
 function pickFrom(list, weight) {
   for (let tries = 0; tries < 40; tries++) {
     let entry;
@@ -229,11 +360,15 @@ function pickFrom(list, weight) {
 }
 function nextItem() {
   let it = null;
-  $('notice').textContent = '';
-  if (mode === 'weak') {
-    const m = misses();
-    if (!Object.keys(m).length) {
-      $('notice').textContent = '還沒有打錯紀錄，先用單字練習；打錯的鍵會記在這裡。';
+  $('notice').textContent = pendingNotice; pendingNotice = '';
+  if (mode === 'levels') {
+    const pool = L.levelPool(DATA.chars, RANKED, level);
+    // half the questions practise the finals this level just added
+    it = pickFrom(Math.random() < 0.5 && pool.fresh.length ? pool.fresh : pool.all) || pickFrom(pool.all);
+  } else if (mode === 'weak') {
+    const m = L.errorsAt(errors(), Date.now());
+    if (!Object.values(m).some(v => v >= 0.5)) {
+      $('notice').textContent = '最近沒有常錯的鍵，先用單字練習；打錯的鍵會記在這裡，幾天沒錯就會淡掉。';
       it = pickFrom(DATA.chars.slice(0, 300));
     } else {
       const scored = DATA.chars.map(e => {
@@ -261,14 +396,17 @@ function press(k) {
   if (!item || item.si >= item.syls.length) return;
   const now = performance.now();
   if (stats.last) stats.active += Math.min(now - stats.last, 3000);
+  if (stats.last) addDaily(Math.min(now - stats.last, 3000));
   stats.last = now;
   stats.keys++;
   const s = item.syls[item.si];
   const next = item.prefix + k;
   // tones are optional here: a tone key that isn't part of the expected code is ignored
   if (Object.values(cfg.tone || {}).includes(k) && !s.codes.some(c => c.startsWith(next))) { stats.keys--; return; }
+  item.keys++;
   if (s.codes.some(c => c.startsWith(next))) {
-    stats.good++;
+    stats.good++; item.good++;
+    recordKey(k, true);
     item.prefix = next;
     flashKey(k, 'ok');
     if (next.length === 2) {
@@ -276,6 +414,7 @@ function press(k) {
       if (item.si >= item.syls.length) {
         stats.streak = item.missed ? 0 : stats.streak + 1;
         if (stats.streak > store.get('best', 0)) store.set('best', stats.streak);
+        finishQuestion();
         renderTarget(); renderStats();
         setTimeout(nextItem, 260);
         return;
@@ -284,12 +423,38 @@ function press(k) {
   } else {
     const want = expectedKey();
     item.missed = true;
-    const m = misses(); m[want] = (m[want] || 0) + 1; store.set('miss-' + schemeId, m);
+    recordKey(want, false);
     flashKey(k, 'wrong', want);
     const g = document.querySelector('.glyph.current');
     if (g) { g.classList.remove('shake'); void g.offsetWidth; g.classList.add('shake'); }
   }
   renderTarget(); renderStats(); renderKeyboard();
+}
+function finishQuestion() {
+  // personal best speed (only your own record; no comparison with anyone else)
+  const min = stats.active / 60000, speed = min > 0 ? Math.round(stats.chars / min) : 0;
+  const best = store.get('bestspeed-' + schemeId, 0);
+  if (stats.chars >= SPEED_MIN_CHARS && speed > best) {
+    store.set('bestspeed-' + schemeId, speed);
+    if (best) pendingNotice = `新紀錄：${speed} 字／分鐘（之前 ${best}）`;
+  }
+  if (mode !== 'levels') return;
+  const total = L.levelCount(RANKED);
+  const r = L.recordQuestion(progress(), level, item.keys, item.good, total);
+  store.set('levels-' + schemeId, r.progress);
+  if (r.unlockedNow) {
+    level = r.unlockedNow; store.set('level-' + schemeId, level);
+    pendingNotice = `解鎖第 ${level} 關！新韻母：${L.newFinals(RANKED, level).map(showFinal).join(' ')}`;
+  }
+  renderLevel();
+}
+function showFinal(f) { return f || '（單獨聲母，如「之」）'; }
+function addDaily(ms) {
+  const today = new Date(), k = L.dayKey(today);
+  const d = store.get('daily', {});
+  d[k] = (d[k] || 0) + ms;
+  store.set('daily', L.pruneDaily(d, today));
+  renderDaily();
 }
 function flashKey(k, kind, want) {
   clearTimeout(flashTimer);
@@ -302,6 +467,26 @@ function flashKey(k, kind, want) {
 let wrongWant = null;
 
 /* ---------- render ---------- */
+function renderDaily() {
+  const today = new Date(), d = store.get('daily', {}), ms = d[L.dayKey(today)] || 0;
+  const sec = Math.floor(ms / 1000);
+  $('d-today').textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  $('d-bar').style.width = Math.min(100, ms / L.GOAL_MS * 100) + '%';
+  $('d-streak').textContent = L.streakDays(d, today);
+}
+function renderLevel() {
+  $('level-panel').hidden = mode !== 'levels';
+  if (!RANKED.length) return;
+  const total = L.levelCount(RANKED), p = progress();
+  $('levels').innerHTML = Array.from({ length: total }, (_, i) => i + 1).map(n =>
+    `<button type="button" data-l="${n}" aria-pressed="${n === level}"${n > p.unlocked ? ' disabled title="還沒解鎖"' : ''}>${n}</button>`).join('');
+  const fresh = new Set(L.newFinals(RANKED, level));
+  $('lv-finals').innerHTML = '這一關的韻母：' + L.levelFinals(RANKED, level).map(f => fresh.has(f) && level > 1 ? `<b>${esc(showFinal(f))}</b>` : esc(showFinal(f))).join('　');
+  const st = L.levelStatus(p, level);
+  $('lv-progress').innerHTML = level < p.unlocked || st.passed
+    ? (level >= total ? '全部韻母都解鎖了' : '這關已通過')
+    : `最近 <b>${st.done}</b>／${L.PASS_COUNT} 題，正確率 <b>${st.done ? Math.round(st.acc * 100) + '%' : '—'}</b>（要 90%）`;
+}
 function renderSegs() {
   $('schemes').innerHTML = Object.entries(SCHEME_NAMES).map(([id, n]) => `<button type="button" data-s="${id}" aria-pressed="${id === schemeId}">${n}</button>`).join('');
   $('modes').innerHTML = Object.entries(MODES).map(([id, n]) => `<button type="button" data-m="${id}" aria-pressed="${id === mode}">${n}</button>`).join('');
@@ -325,6 +510,7 @@ function renderStats() {
   $('s-acc').textContent = stats.keys ? Math.round(stats.good / stats.keys * 100) + '%' : '—';
   $('s-streak').textContent = stats.streak;
   $('s-best').textContent = store.get('best', 0);
+  $('s-bestspeed').textContent = store.get('bestspeed-' + schemeId, 0) || '—';
 }
 function labels() {
   const ini = {}, fin = {};
@@ -338,12 +524,19 @@ function renderKeyboard() {
   // pinyin schemes don't use the number row (tones are optional), so leave it out
   const rows = ROWS.filter((row, r) => r > 0 || row.some(k => ini[k] || fin[k]));
   const off = rows.length === ROWS.length ? 1 : 2;
+  const m = L.masteryAt(mastery(), Date.now());
   $('kb').innerHTML = rows.map((row, r) => `<div class="row" data-r="${r + off}">` + row.map(k => {
     const i = (ini[k] || []).join(''), f = (fin[k] || []).join(' ');
     let cls = 'key';
     if (!i && !f) cls += ' unused';
     if (hint === k) cls += ' hint';
-    return `<button type="button" class="${cls}" data-k="${esc(k)}" aria-label="${esc(k)} ${esc(i)} ${esc(f)}"><span class="cap">${esc(k)}</span><span class="ini">${esc(i)}</span><span class="fin">${esc(f)}</span></button>`;
+    let style = '';
+    if (m[k] !== undefined && Math.abs(m[k]) >= 0.05) {
+      const h = L.heat(m[k]);
+      cls += ' heat';
+      style = ` style="--heat: color-mix(in srgb, var(${h < 0 ? '--accent' : '--ok'}) ${Math.round(Math.abs(h) * 45)}%, var(--key))"`;
+    }
+    return `<button type="button" class="${cls}"${style} data-k="${esc(k)}" aria-label="${esc(k)} ${esc(i)} ${esc(f)}"><span class="cap">${esc(k)}</span><span class="ini">${esc(i)}</span><span class="fin">${esc(f)}</span></button>`;
   }).join('') + '</div>').join('');
 }
 function renderZero() {
@@ -361,7 +554,11 @@ function renderZero() {
 
 /* ---------- events ---------- */
 $('schemes').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setScheme(b.dataset.s); });
-$('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; mode = b.dataset.m; store.set('mode', mode); renderSegs(); nextItem(); });
+$('modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; mode = b.dataset.m; store.set('mode', mode); renderSegs(); renderLevel(); nextItem(); });
+$('levels').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || b.disabled) return;
+  level = +b.dataset.l; store.set('level-' + schemeId, level); renderLevel(); nextItem();
+});
 $('hint').addEventListener('change', () => { store.set('hint', $('hint').checked); renderKeyboard(); });
 $('skip').addEventListener('click', () => { stats.streak = 0; nextItem(); renderStats(); });
 $('kb').addEventListener('click', e => { const b = e.target.closest('.key'); if (b) press(b.dataset.k); });
@@ -384,9 +581,9 @@ document.addEventListener('keydown', e => {
 $('hint').checked = store.get('hint', true);
 Promise.all([fetch('data/schemes.json').then(r => r.json()), fetch('data/practice.json').then(r => r.json())])
   .then(([s, p]) => {
-    SCHEMES = s; DATA = p;
+    SCHEMES = s; DATA = p; RANKED = L.rankFinals(p.chars);
     $('credit').textContent = p.source || '';
-    setScheme(schemeId); renderStats();
+    setScheme(schemeId); renderStats(); renderDaily();
   })
   .catch(() => { $('target').innerHTML = '<span style="color:var(--accent)">資料載入失敗，請重新整理頁面。</span>'; });
 </script>
