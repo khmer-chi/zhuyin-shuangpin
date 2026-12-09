@@ -517,6 +517,45 @@ mod tests {
         assert_eq!(s.conversion(&e), "中道");
     }
 
+    fn pick_word(e: &mut Engine, keys: &str, word: &str) {
+        let mut s = Session::new();
+        type_keys(&mut s, e, keys);
+        let i = s.candidates(e, 20).iter().position(|w| w == word).unwrap();
+        if s.select(e, i).is_none() {
+            s.commit(e);
+        }
+    }
+
+    #[test]
+    fn characters_picked_often_do_not_break_words() {
+        let mut e = engine();
+        for _ in 0..50 {
+            pick_word(&mut e, "wf", "問");
+            pick_word(&mut e, "vs", "鐘");
+        }
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "vswf");
+        assert_eq!(s.conversion(&e), "中文", "a word beats characters picked on their own");
+    }
+
+    #[test]
+    fn a_learned_phrase_beats_its_learned_parts() {
+        let mut e = engine();
+        for _ in 0..50 {
+            pick_word(&mut e, "wf", "問");
+            pick_word(&mut e, "vs", "鐘");
+        }
+        // 中 then 聞, picked one after another: learned as the phrase 中聞
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "vswf");
+        let i = s.candidates(&e, 20).iter().position(|w| w == "中").unwrap();
+        assert_eq!(s.select(&mut e, i), None);
+        let i = s.candidates(&e, 20).iter().position(|w| w == "聞").unwrap();
+        assert_eq!(s.select(&mut e, i).as_deref(), Some("中聞"));
+        type_keys(&mut s, &e, "vswf");
+        assert_eq!(s.conversion(&e), "中聞", "picked once, it comes first next time");
+    }
+
     #[test]
     fn fixing_one_word_does_not_learn_the_sentence() {
         let mut e = engine();

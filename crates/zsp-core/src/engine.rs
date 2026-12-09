@@ -9,9 +9,17 @@ use crate::lm::Bigram;
 use crate::scheme::{Scheme, Syllable};
 use crate::user::UserDict;
 
-/// A learned word is placed this far (log) above the best word it competes with,
-/// plus ln(times picked).
+/// A learned word is placed at least this far (log) above the best word it competes with
+/// (same syllables), plus a little for how often it was picked. Only that far: a word
+/// that is already ahead gains nothing, so a character picked many times (是) doesn't
+/// outweigh the longer words it sits in (城市 must not become 成是).
 const LEARN_MARGIN: f64 = 1.0;
+/// Extra per ln(times picked): orders learned words against each other.
+const LEARN_PER_PICK: f64 = 0.1;
+
+fn learn_boost(learned: u32) -> f64 {
+    LEARN_MARGIN + LEARN_PER_PICK * (learned as f64).ln()
+}
 /// Penalty per syllable whose typed tone differs from the dictionary tone.
 const TONE_MISMATCH: f64 = 6.0;
 /// Score for showing raw Zhuyin when nothing in the dictionary matches.
@@ -70,6 +78,21 @@ struct State {
     /// (position, index in that position's states) of the previous word
     back: Option<(usize, usize)>,
     cand: Candidate,
+}
+
+/// In context too, a learned word sits just above the best word it competes with (same
+/// syllables), so the bigram can't undo what the user chose.
+fn boost_learned(cands: &[Candidate], t: &mut [f64]) {
+    for a in 0..cands.len() {
+        if cands[a].learned == 0 {
+            continue;
+        }
+        let rival = (0..cands.len())
+            .filter(|&b| cands[b].learned == 0 && cands[b].len == cands[a].len)
+            .map(|b| t[b])
+            .fold(f64::NEG_INFINITY, f64::max);
+        t[a] = t[a].max(rival + learn_boost(cands[a].learned));
+    }
 }
 
 fn keys(syls: &[Syllable]) -> Vec<String> {
@@ -160,7 +183,7 @@ impl Engine {
             let top = group.iter().filter(|c| c.learned == 0).map(|c| c.score).fold(f64::NEG_INFINITY, f64::max);
             let rival = if top.is_finite() { top } else { self.dict_path_score(part) };
             for c in group.iter_mut().filter(|c| c.learned > 0) {
-                c.score = c.score.max(rival) + LEARN_MARGIN + (c.learned as f64).ln();
+                c.score = c.score.max(rival + learn_boost(c.learned));
             }
             if let Some(lm) = &self.lm {
                 for c in group.iter_mut() {
@@ -223,6 +246,8 @@ impl Engine {
         let n = syls.len();
         let mut states: Vec<Vec<State>> = (0..=n).map(|_| Vec::new()).collect();
         states[0].push(State { score: 0.0, back: None, cand: Candidate::raw("", 0, 0.0) });
+        // the words starting at each position, looked up once
+        let at: Vec<Vec<Candidate>> = (0..n).map(|i| self.words_at(&syls[i..])).collect();
         for i in 0..n {
             if states[i].is_empty() {
                 continue;
@@ -230,19 +255,38 @@ impl Engine {
             states[i].sort_by(|a, b| b.score.total_cmp(&a.score));
             states[i].truncate(BEAM);
             let cands: Vec<Candidate> = if let Some((_, len, word)) = pins.iter().find(|p| p.0 == i) {
-                let found = self.words_at(&syls[i..]).into_iter().find(|c| c.len == *len && &c.word == word);
+                let found = at[i].iter().find(|c| c.len == *len && &c.word == word).cloned();
                 vec![found.unwrap_or_else(|| Candidate::raw(word, *len, 0.0))]
             } else {
                 // words may not run into a pinned span
                 let limit =
                     pins.iter().map(|p| p.0).chain(breaks.iter().copied()).filter(|&p| p > i).min().unwrap_or(n);
-                let mut cands: Vec<Candidate> =
-                    self.words_at(&syls[i..limit]).into_iter().collect();
+                let mut cands: Vec<Candidate> = at[i].iter().filter(|c| i + c.len <= limit).cloned().collect();
                 if !cands.iter().any(|c| c.len == 1) {
                     cands.push(Candidate::raw(&syls[i].zhuyin, 1, UNKNOWN));
                 }
                 cands
             };
+            // for each learned phrase here: the shorter words that could cover its syllables
+            let splits: Vec<(usize, Vec<Vec<Candidate>>)> = cands
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.learned > 0 && c.len > 1)
+                .map(|(a, c)| {
+                    let subs = (0..c.len)
+                        .map(|p| {
+                            let rest = c.len - p;
+                            let mut v: Vec<Candidate> =
+                                at[i + p].iter().filter(|x| x.len <= rest && !(p == 0 && x.len == rest)).cloned().collect();
+                            if !v.iter().any(|x| x.len == 1) {
+                                v.push(Candidate::raw(&syls[i + p].zhuyin, 1, UNKNOWN));
+                            }
+                            v
+                        })
+                        .collect();
+                    (a, subs)
+                })
+                .collect();
             // where each candidate's state lives at its end position (one per word there)
             let slots: Vec<usize> = cands
                 .iter()
@@ -265,17 +309,12 @@ impl Engine {
                 };
                 let prev = (i > 0).then_some(follows.as_ref());
                 let mut t: Vec<f64> = cands.iter().map(|c| self.transition(prev, c)).collect();
-                // In context too, a learned word sits just above the best word it competes
-                // with (same syllables), so the bigram can't undo what the user chose.
-                for a in 0..cands.len() {
-                    if cands[a].learned == 0 {
-                        continue;
-                    }
-                    let rival = (0..cands.len())
-                        .filter(|&b| cands[b].learned == 0 && cands[b].len == cands[a].len)
-                        .map(|b| t[b])
-                        .fold(f64::NEG_INFINITY, f64::max);
-                    t[a] = t[a].max(rival + LEARN_MARGIN + (cands[a].learned as f64).ln());
+                boost_learned(&cands, &mut t);
+                // A learned phrase also beats the same syllables split into shorter words
+                // (which may be learned too: 是 picked often must not turn 新北市 into 新被是).
+                for (a, subs) in &splits {
+                    let rival = self.split_score(prev, subs);
+                    t[*a] = t[*a].max(rival + learn_boost(cands[*a].learned));
                 }
                 for ((c, t), &k) in cands.iter().zip(&t).zip(&slots) {
                     let score = base + t;
@@ -302,6 +341,33 @@ impl Engine {
         }
         path.reverse();
         path
+    }
+
+    /// Best score of covering a span with the words in `subs` (subs[p]: the words that
+    /// start p syllables in and end inside the span), after context `first`.
+    fn split_score(&self, first: Option<Option<&std::ops::Range<usize>>>, subs: &[Vec<Candidate>]) -> f64 {
+        const KEEP: usize = 8;
+        let l = subs.len();
+        let mut best: Vec<Vec<(f64, Option<u32>)>> = vec![Vec::new(); l + 1];
+        best[0].push((0.0, None));
+        for p in 0..l {
+            let mut from = std::mem::take(&mut best[p]);
+            from.sort_by(|a, b| b.0.total_cmp(&a.0));
+            from.truncate(KEEP);
+            for (base, id) in from {
+                let follows = match (&self.lm, id) {
+                    (Some(lm), Some(w)) if p > 0 => Some(lm.follows(w)),
+                    _ => None,
+                };
+                let prev = if p == 0 { first } else { Some(follows.as_ref()) };
+                let mut t: Vec<f64> = subs[p].iter().map(|c| self.transition(prev, c)).collect();
+                boost_learned(&subs[p], &mut t);
+                for (c, t) in subs[p].iter().zip(t) {
+                    best[p + c.len].push((base + t, c.lm));
+                }
+            }
+        }
+        best[l].iter().map(|s| s.0).fold(f64::NEG_INFINITY, f64::max)
     }
 
     /// Candidates for the next pick: longest words first, then by score.

@@ -19,6 +19,8 @@ fn check(e: &mut Engine, keys: &str) -> Vec<String> {
     for k in keys.chars() { s.input(e, k); }
     let shown = s.candidates(e, 90);
     for (i, want) in shown.iter().enumerate() {
+        // a fresh engine each time: a pick is learned and reorders the list
+        let e = &mut real_engine().unwrap();
         let mut s = Session::new();
         for k in keys.chars() { s.input(e, k); }
         let got = s.select(e, i).unwrap_or_else(|| s.conversion(e));
