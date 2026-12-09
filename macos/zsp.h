@@ -22,6 +22,16 @@ char *zsp_session_commit_raw(ZspSession *s);
 int32_t zsp_session_move(ZspSession *s, int32_t delta);
 int32_t zsp_session_focus(const ZspSession *s, uint32_t *start, uint32_t *len);
 int32_t zsp_session_forget(ZspSession *s, uint32_t index);
+/* one letter per candidate: 's' sentence, 'l' learned word, 'w' other */
+char *zsp_session_candidate_kinds(const ZspSession *s, uint32_t limit);
+/* the keys out of `keys` the session would take now */
+char *zsp_session_accepted_keys(const ZspSession *s, const char *keys);
+/* conversion as characters; focused word (UTF-16) in start/len, len 0 if none */
+char *zsp_session_inline(const ZspSession *s, uint32_t *start, uint32_t *len);
+/* learned words: "word\tzhuyin\tcount" lines, most picked first */
+char *zsp_user_words(uint32_t limit);
+int32_t zsp_user_forget(const char *word, const char *zhuyin);
+int32_t zsp_user_reset(void);
 int32_t zsp_is_tone_key(uint32_t key);
 int32_t zsp_set_scheme(const char *id);   // preset id or "custom"; saved to settings.json; 1 = ok
 char *zsp_current_scheme(void);

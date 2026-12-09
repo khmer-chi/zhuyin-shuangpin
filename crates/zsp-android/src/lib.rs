@@ -114,6 +114,43 @@ impl Ime {
         removed
     }
 
+    /// One letter per candidate: 's' sentence, 'l' learned word, 'w' other.
+    pub fn candidate_kinds(&self, limit: usize) -> String {
+        String::from_utf8(self.session.candidate_kinds(&self.engine, limit)).unwrap_or_default()
+    }
+
+    pub fn accepted_keys(&self, keys: &str) -> String {
+        self.session.accepted_keys(&self.engine, keys)
+    }
+
+    /// Learned words as "word\tzhuyin\tcount" lines, most picked first.
+    pub fn user_words(&self, limit: usize) -> String {
+        let lines: Vec<String> = self
+            .engine
+            .user
+            .entries()
+            .into_iter()
+            .take(limit)
+            .map(|(w, syls, c)| format!("{w}\t{}\t{c}", syls.join(" ")))
+            .collect();
+        lines.join("\n")
+    }
+
+    pub fn user_forget(&mut self, word: &str, zhuyin: &str) -> bool {
+        let syls: Vec<String> = zhuyin.split_whitespace().map(String::from).collect();
+        let removed = self.engine.user.forget(word, &syls);
+        if removed {
+            self.save();
+        }
+        removed
+    }
+
+    pub fn user_reset(&mut self) -> usize {
+        let n = self.engine.user.forget_all();
+        self.save();
+        n
+    }
+
     /// Switch to a preset scheme and remember it in settings.json.
     pub fn set_scheme(&mut self, id: &str) -> bool {
         let Some(cfg) = zsp_core::preset(id) else { return false };

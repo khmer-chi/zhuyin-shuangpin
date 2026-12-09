@@ -441,6 +441,101 @@ pub unsafe extern "C" fn zsp_session_forget(s: *mut Session, index: u32) -> i32 
     .unwrap_or(0)
 }
 
+/// One letter per candidate (same `limit` as zsp_session_candidates): 's' the whole
+/// sentence, 'l' a word the user taught, 'w' anything else.
+///
+/// # Safety
+/// `s` must be a live session.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_candidate_kinds(s: *const Session, limit: u32) -> *mut c_char {
+    let Some(s) = s.as_ref() else { return std::ptr::null_mut() };
+    with(|g| out(String::from_utf8(s.candidate_kinds(&g.engine, limit as usize)).unwrap_or_default()))
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// The keys out of `keys` that the session would take now (after a first key: the
+/// second keys that make a syllable).
+///
+/// # Safety
+/// `s` must be a live session; `keys` a valid NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_accepted_keys(s: *const Session, keys: *const c_char) -> *mut c_char {
+    let Some(s) = s.as_ref() else { return std::ptr::null_mut() };
+    if keys.is_null() {
+        return std::ptr::null_mut();
+    }
+    let Ok(keys) = CStr::from_ptr(keys).to_str() else { return std::ptr::null_mut() };
+    with(|g| out(s.accepted_keys(&g.engine, keys))).unwrap_or(std::ptr::null_mut())
+}
+
+/// The conversion as characters (what Space commits), for an inline composition that
+/// shows characters; `start`/`len` get the focused word (UTF-16), or len 0.
+///
+/// # Safety
+/// `s` must be a live session; `start` and `len` valid pointers or NULL.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_session_inline(s: *const Session, start: *mut u32, len: *mut u32) -> *mut c_char {
+    let Some(s) = s.as_ref() else { return std::ptr::null_mut() };
+    let Some((text, focus)) = with(|g| s.inline(&g.engine)) else { return std::ptr::null_mut() };
+    let (a, b) = focus.unwrap_or((0, 0));
+    if !start.is_null() {
+        *start = a as u32;
+    }
+    if !len.is_null() {
+        *len = b as u32;
+    }
+    out(text)
+}
+
+/// Learned words, most picked first, one per line: word \t zhuyin (space separated) \t count.
+#[no_mangle]
+pub extern "C" fn zsp_user_words(limit: u32) -> *mut c_char {
+    with(|g| {
+        let lines: Vec<String> = g
+            .engine
+            .user
+            .entries()
+            .into_iter()
+            .take(limit as usize)
+            .map(|(w, syls, c)| format!("{w}\t{}\t{c}", syls.join(" ")))
+            .collect();
+        out(lines.join("\n"))
+    })
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// Forget one learned word (`zhuyin` space separated, as zsp_user_words gives it). 1 if removed.
+///
+/// # Safety
+/// `word` and `zhuyin` must be valid NUL-terminated UTF-8 strings.
+#[no_mangle]
+pub unsafe extern "C" fn zsp_user_forget(word: *const c_char, zhuyin: *const c_char) -> i32 {
+    if word.is_null() || zhuyin.is_null() {
+        return 0;
+    }
+    let (Ok(word), Ok(zhuyin)) = (CStr::from_ptr(word).to_str(), CStr::from_ptr(zhuyin).to_str()) else { return 0 };
+    let syls: Vec<String> = zhuyin.split_whitespace().map(String::from).collect();
+    with(|g| {
+        let removed = g.engine.user.forget(word, &syls);
+        if removed {
+            save(g);
+        }
+        removed as i32
+    })
+    .unwrap_or(0)
+}
+
+/// Forget every learned word. Returns how many there were.
+#[no_mangle]
+pub extern "C" fn zsp_user_reset() -> i32 {
+    with(|g| {
+        let n = g.engine.user.forget_all();
+        save(g);
+        n as i32
+    })
+    .unwrap_or(0)
+}
+
 /// # Safety
 /// `s` must be a live session.
 #[no_mangle]

@@ -25,6 +25,14 @@ object Native {
     @JvmStatic external fun commitRaw(): String
     @JvmStatic external fun moveFocus(delta: Int): Boolean
     @JvmStatic external fun forget(index: Int): Boolean
+    /** One letter per candidate: 's' sentence, 'l' learned word, 'w' other. */
+    @JvmStatic external fun candidateKinds(limit: Int): String
+    /** The keys out of [keys] that input would take now (after a first key: valid second keys). */
+    @JvmStatic external fun acceptedKeys(keys: String): String
+    /** Learned words: "word\tzhuyin\tcount" lines, most picked first. */
+    @JvmStatic external fun userWords(limit: Int): String
+    @JvmStatic external fun userForget(word: String, zhuyin: String): Boolean
+    @JvmStatic external fun userReset(): Int
     /** Focused word in the preedit as start shl 32 or len (UTF-16 units), or -1. */
     @JvmStatic external fun focusRange(): Long
     @JvmStatic external fun setScheme(id: String): Boolean

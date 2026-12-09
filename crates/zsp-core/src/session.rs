@@ -30,6 +30,10 @@ fn engine_pins<'a>(pins: impl IntoIterator<Item = &'a Pin>) -> Vec<(usize, usize
 }
 
 /// Syllables as Zhuyin with the tone typed, one space between them: ㄓㄨㄥ ㄨㄣˊ.
+fn zhuyin_keys(syls: &[Syllable]) -> Vec<String> {
+    syls.iter().map(|s| s.zhuyin.clone()).collect()
+}
+
 fn zhuyin_text(syls: &[Syllable]) -> String {
     let parts: Vec<String> = syls
         .iter()
@@ -47,7 +51,7 @@ fn zhuyin_text(syls: &[Syllable]) -> String {
     parts.join(" ")
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 pub struct Session {
     keys: String,
     /// words the user chose, sorted by position, never overlapping
@@ -312,6 +316,74 @@ impl Session {
         }
     }
 
+    /// What each of `candidates(engine, limit)` is: b's' the whole sentence (picking it
+    /// learns nothing), b'l' a word the user taught, b'w' any other word or symbol.
+    pub fn candidate_kinds(&self, engine: &Engine, limit: usize) -> Vec<u8> {
+        let list = self.candidates(engine, limit);
+        if self.symbols.is_some() || list.is_empty() {
+            return vec![b'w'; list.len()];
+        }
+        let (syls, _) = self.parse(engine);
+        let (f, span) = self.focus_span(&syls);
+        if span.is_empty() {
+            return vec![b'w'; list.len()];
+        }
+        let sentence = self.sentence(engine, &syls).map(|s| s.into_iter().map(|(_, c)| c.word).collect::<String>());
+        let words = self.focus_candidates(engine, &syls, limit + 1);
+        list.iter()
+            .enumerate()
+            .map(|(i, w)| {
+                if i == 0 && sentence.as_deref() == Some(w.as_str()) {
+                    return b's';
+                }
+                let learned = words.iter().any(|c| {
+                    &c.word == w && engine.user.count(&c.word, &zhuyin_keys(&syls[f..f + c.len])) > 0
+                });
+                if learned { b'l' } else { b'w' }
+            })
+            .collect()
+    }
+
+    /// Which of `keys` `input` would take now: after a first key, only the second keys
+    /// that make a syllable with it. Keyboards dim the others.
+    pub fn accepted_keys(&self, engine: &Engine, keys: &str) -> String {
+        keys.chars()
+            .filter(|&k| {
+                let mut s = self.clone();
+                s.input(engine, k)
+            })
+            .collect()
+    }
+
+    /// The conversion as it would be committed, and the focused word in it (UTF-16 start,
+    /// len), then the label of a dangling first key. For inline display that shows
+    /// characters rather than Zhuyin (the Mac's composition), like the system Zhuyin IME.
+    pub fn inline(&self, engine: &Engine) -> (String, Option<(usize, usize)>) {
+        if let Some(buf) = &self.symbols {
+            return (if buf.is_empty() { SYMBOL_KEY.to_string() } else { buf.clone() }, None);
+        }
+        let (syls, pending) = self.parse(engine);
+        let f = self.focus_at(syls.len());
+        let mut out = String::new();
+        let mut focus = None;
+        let mut pos = 0;
+        for c in self.segments(engine, &syls) {
+            let start = out.encode_utf16().count();
+            out.push_str(&c.word);
+            if pos == f {
+                focus = Some((start, c.word.encode_utf16().count()));
+            }
+            pos += c.len;
+        }
+        if let Some(k) = pending {
+            let start = out.encode_utf16().count();
+            let label = engine.scheme.first_key_label(k);
+            out.push_str(&label);
+            focus = focus.or(Some((start, label.encode_utf16().count())));
+        }
+        (out, focus)
+    }
+
     /// Pick candidate `index` for the focused position. Returns the text to commit
     /// once every syllable has been chosen by the user.
     pub fn select(&mut self, engine: &mut Engine, index: usize) -> Option<String> {
@@ -554,6 +626,61 @@ mod tests {
         assert_eq!(s.select(&mut e, i).as_deref(), Some("中聞"));
         type_keys(&mut s, &e, "vswf");
         assert_eq!(s.conversion(&e), "中聞", "picked once, it comes first next time");
+    }
+
+    #[test]
+    fn kinds_mark_the_sentence_and_learned_words() {
+        let mut e = engine();
+        pick_word(&mut e, "wf", "聞");
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "womztm"); // 我每天: sentence first
+        let k = s.candidate_kinds(&e, 9);
+        assert_eq!(k[0], b's');
+        assert!(k[1..].iter().all(|&c| c == b'w'));
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "wf");
+        let list = s.candidates(&e, 9);
+        let k = s.candidate_kinds(&e, 9);
+        let i = list.iter().position(|w| w == "聞").unwrap();
+        assert_eq!(k[i], b'l');
+        assert_eq!(k.iter().filter(|&&c| c == b'l').count(), 1);
+    }
+
+    #[test]
+    fn accepted_keys_after_a_first_key() {
+        let e = engine();
+        let mut s = Session::new();
+        let all = "abcdefghijklmnopqrstuvwxyz";
+        assert!(s.accepted_keys(&e, all).len() > 15);
+        type_keys(&mut s, &e, "b");
+        let ok = s.accepted_keys(&e, all);
+        assert!(ok.contains('z'), "ㄅㄟ"); // 北
+        assert!(!ok.contains('r'), "b + r is not a syllable");
+        assert_eq!(s.raw_keys(), "b", "checking keys changes nothing");
+    }
+
+    #[test]
+    fn inline_shows_characters_and_the_focus() {
+        let e = engine();
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "vswf");
+        assert_eq!(s.inline(&e).0, "中文");
+        s.move_focus(&e, 1);
+        let (text, focus) = s.inline(&e);
+        assert_eq!(text, "中文");
+        assert!(focus.is_some());
+        type_keys(&mut s, &e, "v");
+        assert!(s.inline(&e).0.starts_with("中文"));
+    }
+
+    #[test]
+    fn learned_words_can_be_listed_and_reset() {
+        let mut e = engine();
+        pick_word(&mut e, "wf", "聞");
+        let list = e.user.entries();
+        assert!(list.iter().any(|(w, _, c)| w == "聞" && *c == 1));
+        assert_eq!(e.user.forget_all(), list.len());
+        assert!(e.user.entries().is_empty());
     }
 
     #[test]

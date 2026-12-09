@@ -178,6 +178,35 @@ impl UserDict {
             .flat_map(|w| w.iter().map(|(k, e)| (k.as_str(), e.count())).filter(|&(_, c)| c > 0))
     }
 
+    /// Every learned word still visible: (word, syllables, times picked), most picked first.
+    pub fn entries(&self) -> Vec<(String, Vec<String>, u32)> {
+        let mut out: Vec<(String, Vec<String>, u32)> = self
+            .map
+            .iter()
+            .flat_map(|(syls, words)| {
+                words.iter().map(|(w, e)| (w.clone(), syls.clone(), e.count())).filter(|e| e.2 > 0)
+            })
+            .collect();
+        out.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)).then_with(|| a.1.cmp(&b.1)));
+        out
+    }
+
+    /// Forget every learned word (kept as forgotten, so syncing doesn't bring them back).
+    /// Returns how many were visible.
+    pub fn forget_all(&mut self) -> usize {
+        let mut n = 0;
+        for words in self.map.values_mut() {
+            for e in words.values_mut() {
+                if e.count() > 0 {
+                    n += 1;
+                }
+                e.forgot = e.counts.clone();
+            }
+        }
+        self.generation = next_generation();
+        n
+    }
+
     pub fn max_len(&self) -> usize {
         self.max_len
     }

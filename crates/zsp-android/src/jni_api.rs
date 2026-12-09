@@ -124,6 +124,38 @@ pub extern "system" fn Java_im_taiwan_zhuyin_Native_forget(_: JNIEnv, _: JClass,
     jbool(with(|i| i.forget(index.max(0) as usize)).unwrap_or(false))
 }
 
+/// One letter per candidate: 's' sentence, 'l' learned word, 'w' other.
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_candidateKinds(mut env: JNIEnv, _: JClass, limit: jint) -> jstring {
+    let s = with(|i| i.candidate_kinds(limit.max(0) as usize)).unwrap_or_default();
+    jstr(&mut env, &s)
+}
+
+/// The keys out of `keys` that input would take now.
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_acceptedKeys(mut env: JNIEnv, _: JClass, keys: JString) -> jstring {
+    let keys = rstr(&mut env, &keys);
+    let s = with(|i| i.accepted_keys(&keys)).unwrap_or_default();
+    jstr(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_userWords(mut env: JNIEnv, _: JClass, limit: jint) -> jstring {
+    let s = with(|i| i.user_words(limit.max(0) as usize)).unwrap_or_default();
+    jstr(&mut env, &s)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_userForget(mut env: JNIEnv, _: JClass, word: JString, zhuyin: JString) -> jboolean {
+    let (word, zhuyin) = (rstr(&mut env, &word), rstr(&mut env, &zhuyin));
+    jbool(with(|i| i.user_forget(&word, &zhuyin)).unwrap_or(false))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_im_taiwan_zhuyin_Native_userReset(_: JNIEnv, _: JClass) -> jint {
+    with(|i| i.user_reset() as jint).unwrap_or(0)
+}
+
 #[no_mangle]
 pub extern "system" fn Java_im_taiwan_zhuyin_Native_setScheme(mut env: JNIEnv, _: JClass, id: JString) -> jboolean {
     let id = rstr(&mut env, &id);
