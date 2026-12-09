@@ -30,7 +30,7 @@ die() { printf '\n✗ %s\n' "$*" >&2; exit 1; }
 step() { printf '\n▸ %s\n' "$*"; }
 
 # ---------- preflight: everything that can be missing, before spending time on a build ----------
-[ "$(uname -m)" = arm64 ] || die "請在 Apple silicon Mac 上打包（只支援 arm64）。"
+[ "$(uname -m)" = arm64 ] || die "請在 Apple silicon Mac 上打包（只支援 arm64；Intel Mac 上的安裝程式會說明不支援）。"
 
 DATA=${ZSP_DATA_DIR:-data/generated}
 if [ -z "${ZSP_DATA_DIR:-}" ] && [ ! -f "$DATA/dict.bin" ]; then
@@ -157,7 +157,8 @@ run_as_user /usr/bin/pkill -x ZhuyinShuangpin || true
 # the text input agent caches the list of input sources; restart it so the new bundle is seen
 run_as_user /usr/bin/killall TextInputMenuAgent 2>/dev/null || true
 /bin/sleep 1
-run_as_user "$APP/Contents/MacOS/ZhuyinShuangpin" --register || true
+# register, enable and switch to it (the first time it's used it shows a welcome with the key map)
+run_as_user "$APP/Contents/MacOS/ZhuyinShuangpin" --register --select || true
 exit 0
 EOS
 chmod 755 "$STAGE/scripts/postinstall"
@@ -167,7 +168,8 @@ cat > "$STAGE/resources/conclusion.html" <<'EOS'
 <html lang="zh-Hant"><head><meta charset="utf-8"></head>
 <body style="font-family: -apple-system, 'PingFang TC', sans-serif; font-size: 13px;">
 <h3>注音雙拼已安裝</h3>
-<p>點選單列的輸入法圖示，切換到「注音雙拼」（ㄓ）就能開始打字。</p>
+<p>已經切換到「注音雙拼」（選單列的 ㄓ），可以直接打字；第一次使用會顯示鍵位圖，之後從 ㄓ 選單 →「鍵位圖…」也能打開。</p>
+<p>如果還是別的輸入法：點選單列的輸入法圖示，選「注音雙拼」。</p>
 <p>如果清單裡沒有：打開「系統設定 → 鍵盤 → 輸入方式 → 編輯 → ＋ → 繁體中文」，加入「注音雙拼」。</p>
 <p>想用 Caps Lock 切換到 ABC（「系統設定 → 鍵盤 → 輸入方式」裡的「使用大寫鎖定鍵切換 ABC」），第一次安裝後要登出再登入一次才會生效。</p>
 <p>更新安裝後，切換一次輸入法就會用新版。學過的詞存在 ~/Library/Application Support/ZhuyinShuangpin，不受更新影響。</p>
@@ -192,7 +194,18 @@ cat > "$STAGE/distribution.xml" <<EOS
 <installer-gui-script minSpecVersion="2">
   <title>注音雙拼</title>
   <conclusion file="conclusion.html" mime-type="text/html"/>
-  <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+  <!-- x86_64 too, only so an Intel Mac reaches the installation check below and says why, instead of a generic refusal -->
+  <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+  <installation-check script="appleSilicon()"/>
+  <script>
+  function appleSilicon() {
+    if (system.sysctl('hw.optional.arm64') == 1) { return true; }
+    my.result.type = 'Fatal';
+    my.result.title = '這台 Mac 不能安裝注音雙拼';
+    my.result.message = '注音雙拼只支援 Apple 晶片（M1 以後）的 Mac，這台是 Intel 處理器的 Mac。可以在「關於這台 Mac」查看晶片。iPhone 和 Android 版不受影響。';
+    return false;
+  }
+  </script>
   <domains enable_localSystem="false" enable_anywhere="false" enable_currentUserHome="true"/>
   <volume-check>
     <allowed-os-versions><os-version min="$MIN_MACOS"/></allowed-os-versions>

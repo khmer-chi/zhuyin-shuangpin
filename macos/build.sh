@@ -11,10 +11,13 @@ LIB=target/aarch64-apple-darwin/release
 APP=target/macos/ZhuyinShuangpin.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/zh_TW.lproj" "$APP/Contents/Resources/en.lproj"
-swiftc -O -target "arm64-apple-macos$MIN_MACOS" -import-objc-header macos/zsp.h macos/main.swift macos/InputController.swift macos/SyncWindow.swift \
-  -L"$LIB" -lzsp_ffi -framework Cocoa -framework Carbon -framework InputMethodKit -framework Security \
+swiftc -O -target "arm64-apple-macos$MIN_MACOS" -import-objc-header macos/zsp.h macos/main.swift macos/InputController.swift macos/SyncWindow.swift macos/Windows.swift \
+  -L"$LIB" -lzsp_ffi -framework Cocoa -framework Carbon -framework InputMethodKit -framework Security -framework UserNotifications \
   -o "$APP/Contents/MacOS/ZhuyinShuangpin"
 cp macos/Info.plist "$APP/Contents/"
+# the schemes' key tables, for the 鍵位圖 window and the second-key hint
+mkdir -p "$APP/Contents/Resources/schemes"
+cp schemes/*.json "$APP/Contents/Resources/schemes/"
 for l in zh_TW en; do
   printf '"CFBundleName" = "注音雙拼";\n"dev.zsp.inputmethod.ZhuyinShuangpin.Hant" = "注音雙拼";\n' > "$APP/Contents/Resources/$l.lproj/InfoPlist.strings"
 done

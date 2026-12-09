@@ -2,8 +2,12 @@ import Cocoa
 import Carbon
 import InputMethodKit
 
-// `ZhuyinShuangpin --register`: register this bundle as an input source and enable it, then
-// exit. The .pkg postinstall runs this as the logged-in user (the system has no other tool
+/// User files (user.json, scheme.json, settings.json): ~/Library/Application Support/ZhuyinShuangpin.
+let dataDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("ZhuyinShuangpin")
+
+// `ZhuyinShuangpin --register [--select]`: register this bundle as an input source and enable it
+// (and switch to it), then exit. The .pkg postinstall runs this as the logged-in user (the system has no other tool
 // for it that works without Xcode).
 if CommandLine.arguments.dropFirst().first == "--register" {
     let url = Bundle.main.bundleURL
@@ -20,6 +24,17 @@ if CommandLine.arguments.dropFirst().first == "--register" {
         }
         if sources.isEmpty { print("找不到輸入法來源；請登出再登入，或到系統設定 → 鍵盤 → 輸入方式加入") }
         for s in sources { TISEnableInputSource(s) }
+        // `--register --select` (the .pkg postinstall): also switch to it, so typing can start right away
+        if CommandLine.arguments.contains("--select") {
+            let selectable = sources.first { s in
+                guard let p = TISGetInputSourceProperty(s, kTISPropertyInputSourceIsSelectCapable) else { return false }
+                return CFBooleanGetValue(Unmanaged<CFBoolean>.fromOpaque(p).takeUnretainedValue())
+            }
+            if let selectable {
+                let r = TISSelectInputSource(selectable)
+                print(r == noErr ? "已切換到注音雙拼" : "切換失敗：\(r)")
+            }
+        }
     }
     exit(status == noErr ? 0 : 1)
 }
@@ -62,12 +77,36 @@ if let i = CommandLine.arguments.firstIndex(of: "--sync-window") {
     exit(0)
 }
 
+// `ZhuyinShuangpin --window <keymap|welcome|words> [--scheme <id>] [--data <dir>] [--snapshot out.png]`:
+// show the 鍵位圖, welcome or 學過的詞 window on a scratch data folder (default: an empty one in
+// the temporary folder), for checking the layout.
+if let i = CommandLine.arguments.firstIndex(of: "--window") {
+    let args = CommandLine.arguments
+    func value(_ flag: String) -> String? {
+        args.firstIndex(of: flag).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+    }
+    let which = i + 1 < args.count ? args[i + 1] : "keymap"
+    let app = NSApplication.shared
+    _ = zsp_init(value("--data") ?? NSTemporaryDirectory() + "zsp-window-demo")
+    if let id = value("--scheme") { _ = zsp_set_scheme(id) }
+    if which == "words" { LearnedWordsController.shared.showWindow() } else { KeymapController.shared.showWindow(welcome: which == "welcome") }
+    if let out = value("--snapshot"), let view = NSApp.windows.first(where: \.isVisible)?.contentView?.superview {
+        view.layoutSubtreeIfNeeded()
+        view.displayIfNeeded()
+        if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+        }
+        exit(0)
+    }
+    app.run()
+    exit(0)
+}
+
 // User files (user.json, scheme.json, settings.json) live in
 // ~/Library/Application Support/ZhuyinShuangpin. The read-only dictionary and language model
 // (dict.bin, lm.bin) ship inside the bundle's Resources in the .pkg build; a development
 // build (macos/install.sh) has none there and reads them from the same user folder.
-let dataDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    .appendingPathComponent("ZhuyinShuangpin")
 try? FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
 let initStatus: Int32
 if let res = Bundle.main.resourceURL,

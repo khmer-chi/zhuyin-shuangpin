@@ -8,9 +8,12 @@
 - `macos/`：macOS 輸入法（Swift + InputMethodKit）
 - `schemes/*.json`：鍵位方案（xiaohe 小鶴、ziranma 自然碼、mspy 微軟、daqian 大千式、zhuyin 一般注音）；拼音雙拼三套由 `tools/gen_pinyin_schemes.py` 依 RIME 公開規則產生
 - `data/sample.tsv`：開發用範例詞庫，頻率是假的
-- `trial.html`：網頁試打頁
+- `trial.html`：網頁試打頁（開發用）
+- `site/public/`：官網 zhuyin.taiwan.im（`index.html` 介紹、下載、常見問題；`practice.html` 網頁練習；`privacy.html` 隱私權政策）
 
 Android 設定頁的「練習打字」和 iPhone App 的「練習」分頁：照字按鍵練目前的鍵位，單字、詞語、弱點三種模式；字表來自 `site/public/data/practice.json`，判定在 `crates/zsp-core/src/practice.rs`。
+
+網頁練習頁 `site/public/practice.html`（zhuyin.taiwan.im/practice）多了「關卡」模式（預設）：依 `practice.json` 字表裡韻母出現的多寡排序（字表按詞頻排，以 1／名次加權），每關多 6 個韻母，聲母一開始全開；最近 20 題按鍵正確率達 90% 解鎖下一關，已解鎖的關卡可以手動選。每鍵熟練度（答對 +1、答錯 −2，半衰期 7 天）以鍵盤熱度色顯示；「弱點」模式改用會衰減的錯誤分數（半衰期 3 天）；每天 3 分鐘目標與連續達標天數；速度紀錄只跟自己的最佳比。紀錄都存在瀏覽器的 localStorage（`zsp-` 開頭，依鍵位分開）。純邏輯在頁面裡的 `PracticeLogic`（`<script id="practice-logic">`，可用 node `require` 測試）。
 
 ```
 cargo test
@@ -66,15 +69,15 @@ python3 -I tools/eval_errors.py data/generated/dict.tsv eval.out              # 
 - 版本號取自 `macos/Info.plist` 的 `CFBundleShortVersionString`；發新版前改它（和 `CFBundleVersion`）。
 - 需要（一次性）：團隊 2JNWA862PG 的「Developer ID Application」與「Developer ID Installer」憑證（只有帳號持有人能建立，Xcode 不行就到 developer.apple.com 用 CSR 建）；公證帳號用 App Store Connect API 金鑰：`xcrun notarytool store-credentials zsp-notary --key ~/.appstoreconnect/private_keys/AuthKey_<ID>.p8 --key-id <ID> --issuer <Issuer ID>`（也可以改用 `--apple-id` 加 App 專用密碼）。缺什麼腳本會說。
 - 詞庫與模型讀 `data/generated/dict.bin`、`lm.bin`（或 `ZSP_DATA_DIR`），打包進 App 的 `Contents/Resources`。
-- 安裝到 `/Library/Input Methods`（所有使用者，安裝程式會要管理者密碼），只支援 Apple silicon、macOS 13 以上。安裝後自動結束舊版、登錄並啟用輸入法；若有開發版 `~/Library/Input Methods/ZhuyinShuangpin.app` 會被移除（同一個 bundle id 會互相干擾）。使用者的 `user.json`、`settings.json` 仍在 `~/Library/Application Support/ZhuyinShuangpin`。
+- 只裝給目前的使用者：`~/Library/Input Methods/ZhuyinShuangpin.app`（不用管理者密碼、不用登出，和 `install.sh` 的開發版是同一個位置，會直接蓋掉它）。只支援 Apple silicon、macOS 13 以上；在 Intel Mac 上打開安裝檔會直接說明不支援。安裝後（postinstall）自動結束舊版、重新啟動 TextInputMenuAgent、登錄並啟用輸入法，再切換到注音雙拼；第一次使用時會顯示一次歡迎畫面和鍵位圖。舊版 .pkg 若裝過 `/Library/Input Methods/ZhuyinShuangpin.app`，要自己刪掉（`sudo rm -rf`），兩份同時存在時系統不一定用新的。使用者的 `user.json`、`settings.json` 仍在 `~/Library/Application Support/ZhuyinShuangpin`。
 - App 啟動時，`Contents/Resources` 有 dict.bin 和 lm.bin 就用那份，否則（`install.sh` 的開發版）讀使用者資料夾裡的。
 
-按鍵：字母打雙拼；每個字後面可以按 Shift＋數字打聲調（1–4 一到四聲、5 輕聲，可省略）；空白或 Enter 送出整句；1–9 選字（選完會學起來）；Shift＋Enter 送出原本的英文字母；Esc 取消；Delete 刪掉最後一個字（還沒打完的字只刪一鍵）；標點自動轉全形；Shift＋字母直接打英文。
+按鍵：字母打雙拼；每個字後面可以按 Shift＋數字打聲調（1–4 一到四聲、5 輕聲，可省略）；空白或 Enter 送出整句；1–9 選字（選完會學起來）；Shift＋Enter 送出原本的英文字母；Esc 取消；Delete 刪掉最後一個字（還沒打完的字只刪一鍵）；標點自動轉全形（選單「標點：全形／半形」可改；`"` `'` 輪流打「」『』，`/` 打、）；Shift＋字母直接打英文；組字時按到其他符號鍵，先送出句子再打那個符號。組字區預設顯示轉換好的字（焦點詞粗底線），選單「組字區顯示注音」可改回注音；第二鍵接不上時，游標下方會列出可以接的鍵。
 
-- ← → 選上一個／下一個候選字（按空白選取），↑ ↓ 候選字翻頁。Tab／Shift＋Tab 移到句子裡的其他詞（粗底線標示），再選字換掉那個詞；連續選的字會合成詞學起來（課＋金→課金）。選單「數字鍵打聲調」打開後，數字直接打聲調、Shift＋數字選字（聲調可大幅減少選字，見下方評估）。候選第 1 個永遠是那個位置原本自動選的詞，選錯了按 1 就還原；只有送出時還留著的選字才會學。
-- 選過的字詞會排到最前面（即使上下文偏好別的字）。選錯了：在候選列表按 Option＋數字，把那個學到的字詞忘掉。
-- 單按一下 Shift 切換中／英文；開著 Caps Lock 時打小寫英文（加 Shift 打大寫）。
-**注音（大千）模式**：一鍵一個注音符號，跟一般注音輸入法一樣。空白在最後一個字還沒有聲調時是一聲，再按一次才送出；6 3 4 7 是二三四聲和輕聲。數字和 `, . / ; -` 都是注音鍵，所以選字改用 Shift＋數字，Shift＋`,` `.` 打全形逗號、句號。Delete 在字還沒打聲調時一次刪一個符號。注音模式和大千式注音雙拼在所有平台都這樣處理（iPhone 會多一排數字鍵）。
+- 跟內建注音一樣：← →（或 Tab／Shift＋Tab）移到句子裡的其他詞（粗底線標示），↓ 或空白展開那個詞的候選；展開後 ← → 移動反白、空白或 Enter 選取、↓ ↑ 翻頁（第一頁按 ↑ 或 Esc 收起）。候選列表裡 ⏎ 開頭的是整句，• 結尾的是學過的詞。也可以直接按數字選字換掉焦點詞；連續選的字會合成詞學起來（課＋金→課金）。選單「數字鍵打聲調」打開後，數字直接打聲調、Shift＋數字選字，展開候選後數字也能直接選（聲調可大幅減少選字，見下方評估）。候選第 1 個永遠是那個位置原本自動選的詞，選錯了按 1 就還原；只有送出時還留著的選字才會學。
+- 選過的字詞會排到最前面（即使上下文偏好別的字）。選錯了：在候選列表按 Option＋數字，把那個學到的字詞忘掉（游標下方會顯示「已忘記：…」）；選單「學過的詞…」可以搜尋、刪除或全部重設。選單「鍵位圖…」顯示目前方案每個鍵的聲母和韻母。
+- 單按一下 Shift 切換中／英文（預設開，選單可關）；英文模式時游標下方一直顯示「英」。開著 Caps Lock 時打小寫英文（加 Shift 打大寫）。
+**注音（大千）模式**：一鍵一個注音符號，跟一般注音輸入法一樣。空白在最後一個字還沒有聲調時是一聲，再按一次才送出；6 3 4 7 是二三四聲和輕聲。數字和 `, . / ; -` 都是注音鍵，所以選字改用 Shift＋數字（或按 ↓ 展開候選後直接按數字），Shift＋`,` `.` 打全形逗號、句號。Delete 在字還沒打聲調時一次刪一個符號。注音模式和大千式注音雙拼在所有平台都這樣處理（iPhone 會多一排數字鍵）。
 
 單獨打注音符號：只打第一鍵再按空白（`b` 空白 → ㄅ），或用數字從候選選（`a` → ㄚ ㄞ ㄠ ㄢ ㄤ）；或先按 `` ` `` 進入符號模式，照大千鍵盤位置連續打（`` ` `` `1qa` 空白 → ㄅㄆㄇ）。
 使用者詞庫存在 `~/Library/Application Support/ZhuyinShuangpin/user.json`。

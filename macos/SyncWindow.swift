@@ -10,6 +10,7 @@
 // by QR code (pairing), and typing it stays as a fallback.
 import Cocoa
 import Security
+import UserNotifications
 
 private func takeString(_ p: UnsafeMutablePointer<CChar>?) -> String? {
     guard let p else { return nil }
@@ -263,6 +264,12 @@ final class SyncController: NSObject, NSWindowDelegate {
     private var sharedSaved = false
     /// screenshots: fake state, nothing stored or sent
     private(set) var demo = false
+    /// An automatic sync found the session expired: the menu says so until the next sign-in
+    /// (kept across restarts; the system notification goes out once).
+    private(set) var needsLogin: Bool {
+        get { UserDefaults.standard.bool(forKey: "syncNeedsLogin") }
+        set { UserDefaults.standard.set(newValue, forKey: "syncNeedsLogin") }
+    }
 
     private let defaults = UserDefaults.standard
     private var window: NSWindow?
@@ -345,7 +352,7 @@ final class SyncController: NSObject, NSWindowDelegate {
         showCode = false
         showQR = false
         banner = nil
-        if !demo { NSApp.setActivationPolicy(.prohibited) }
+        if !demo, let window { AppWindows.closing(window) }
     }
 
     /// The recovery code field types plain letters even though this process is the input method.
@@ -434,6 +441,8 @@ final class SyncController: NSObject, NSWindowDelegate {
         guard let window else { return }
         codeField = nil
         var views: [NSView] = []
+        /// below the message, apart from everything else
+        var footer: [NSView] = []
         switch phase {
         case .signedOut:
             views.append(label("同步學過的詞", size: 15, bold: true))
@@ -451,7 +460,7 @@ final class SyncController: NSObject, NSWindowDelegate {
             views.append(row([spinner(), label("正在尋找這個帳號的復原碼…", secondary: true)]))
         case .pairing:
             views.append(label("從其他裝置加入", size: 15, bold: true))
-            views.append(label("這個帳號已經在其他裝置同步過。在已經同步的手機上打開注音雙拼 → 同步 → 掃描 QR code，對準下面的圖。"))
+            views.append(label("這個帳號已經在其他裝置同步過。在已經同步的手機上打開注音雙拼 → 同步 →「掃描 QR code」，對準下面的圖。"))
             if let qr = pairQR, let v = QRView(text: qr, side: 240) {
                 views.append(centered(v))
             } else {
@@ -488,11 +497,10 @@ final class SyncController: NSObject, NSWindowDelegate {
             let when = lastSync.map { Self.dateFormatter.string(from: $0) } ?? "還沒同步"
             views.append(label("上次同步：\(when)\n使用輸入法時會自動同步，最多每 10 分鐘一次。", size: 12, secondary: true))
             views.append(row([button("立即同步", #selector(syncNow), primary: true),
-                              button("登出", #selector(logout)),
-                              button("刪除帳號…", #selector(deleteAccount))]))
+                              button("登出", #selector(logout))]))
             views.append(separator())
             views.append(label("加入新裝置", bold: true))
-            views.append(label("在新裝置登入同一個 Google 帳號，打開同步：\n・手機：點「掃描電腦上的 QR code」，掃描這裡顯示的 QR code。\n・電腦：點「改為手動輸入復原碼」，輸入下面「查看復原碼」顯示的內容。", size: 12, secondary: true))
+            views.append(label("在新裝置登入同一個 Google 帳號，打開同步：\n・手機：打開注音雙拼 → 同步 →「掃描 QR code」，掃描這裡顯示的 QR code。\n・電腦：點「改為手動輸入復原碼」，輸入下面「查看復原碼」顯示的內容。", size: 12, secondary: true))
             if showQR, let c = code, let text = takeString(zsp_code_qr_text(c)), let v = QRView(text: text, side: 220) {
                 views.append(centered(v))
                 let warn = label("這個 QR code 含有你的復原碼，請不要截圖或傳給別人。", size: 11)
@@ -511,9 +519,12 @@ final class SyncController: NSObject, NSWindowDelegate {
             } else {
                 views.append(button("查看復原碼", #selector(toggleCode)))
             }
+            footer.append(separator())
+            footer.append(row([label("不再使用同步、要刪除雲端資料時：", size: 11, secondary: true), button("刪除帳號…", #selector(deleteAccount))]))
         }
         if busy, phase != .signingIn, phase != .joining { views.append(spinner()) }
         if let m = message { views.append(label(m, size: 12)) }
+        views += footer
 
         let stack = NSStackView(views: views)
         stack.orientation = .vertical
@@ -581,6 +592,7 @@ final class SyncController: NSObject, NSWindowDelegate {
 
     private func signedIn(token: String, hasData: Int32) {
         self.token = token
+        needsLogin = false
         SyncKeychain.set("token", token)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -755,7 +767,13 @@ final class SyncController: NSObject, NSWindowDelegate {
             if !quiet || r & 1 != 0 { message = describe(r) }
             saveShared()
         } else {
-            if r == ZSP_SYNC_NOT_LOGGED_IN { stopPairing(); forgetSession(); phase = .signedOut } // keep the code: signing in resumes
+            if r == ZSP_SYNC_NOT_LOGGED_IN { // keep the code: signing in resumes
+                stopPairing()
+                forgetSession()
+                phase = .signedOut
+                if quiet, !needsLogin { notifyLoginNeeded() }
+                needsLogin = true
+            }
             if r == ZSP_SYNC_WRONG_CODE {
                 // the account's copy uses another code: get it from a device that has it
                 code = nil
@@ -781,6 +799,19 @@ final class SyncController: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Once, when an automatic sync finds the session expired (the input method has no other
+    /// way to tell: the menu item says it too).
+    private func notifyLoginNeeded() {
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "注音雙拼同步已暫停"
+            content.body = "登入已過期。點選單列的 ㄓ →「同步…」重新登入，學過的詞就會繼續同步。"
+            center.add(UNNotificationRequest(identifier: "sync-login", content: content, trigger: nil))
+        }
+    }
+
     @objc private func logout() {
         if let token, !demo {
             let base = Self.baseURL
@@ -788,6 +819,7 @@ final class SyncController: NSObject, NSWindowDelegate {
         }
         stopPairing()
         forgetSession()
+        needsLogin = false
         code = nil
         SyncKeychain.set("code", nil)
         update { phase = .signedOut; showCode = false; showQR = false; banner = nil; message = "已登出。這台 Mac 學過的詞還在。" }
@@ -811,6 +843,7 @@ final class SyncController: NSObject, NSWindowDelegate {
                     self.busy = false
                     guard r == 0 || r == ZSP_SYNC_NOT_LOGGED_IN else { self.update { self.message = self.describe(r) }; return }
                     self.forgetSession()
+                    self.needsLogin = false
                     self.code = nil
                     SyncKeychain.set("code", nil)
                     self.update {
@@ -844,7 +877,7 @@ final class SyncController: NSObject, NSWindowDelegate {
         case ZSP_SYNC_BAD_CODE: return "復原碼不正確，請檢查有沒有打錯。"
         case ZSP_SYNC_NETWORK: return "連不上伺服器，請檢查網路。"
         case ZSP_SYNC_SERVER: return "同步伺服器發生錯誤，請稍後再試。"
-        case ZSP_SYNC_PAYMENT_REQUIRED: return "這個帳號需要訂閱才能同步。"
+        case ZSP_SYNC_PAYMENT_REQUIRED: return "這個帳號需要訂閱才能同步。請在 iPhone 或 Android App 裡訂閱。"
         case ZSP_SYNC_NO_CLIENT_SECRET: return "這個版本沒有設定 Google 登入（缺少桌面用戶端密鑰），請改用正式版。"
         case ZSP_SYNC_TIMED_OUT: return "登入逾時，請再試一次。"
         case ZSP_SYNC_PAIR_EXPIRED: return "QR code 已過期，請重新產生。"
