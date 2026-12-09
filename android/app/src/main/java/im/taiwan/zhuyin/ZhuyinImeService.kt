@@ -2,26 +2,35 @@ package im.taiwan.zhuyin
 
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.Intent
+import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.text.InputType
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.SuperscriptSpan
 import android.text.style.UnderlineSpan
-import android.view.HapticFeedbackConstants
-import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
-import android.view.WindowInsets
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
-import android.widget.ScrollView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
@@ -36,24 +45,41 @@ class ZhuyinImeService : InputMethodService() {
     /** ‹ › : previous / next word of the sentence (Shift+Tab / Tab on a computer) */
     private lateinit var prevWord: TextView
     private lateinit var nextWord: TextView
-    /** while nothing is being typed: ⇤ clears the text before the cursor, ⇥ the text after it;
-     *  for a few seconds after, the key pressed turns into ↶ and puts it back */
+    /** ▾: all the candidates in a grid over the keys */
+    private lateinit var expandKey: TextView
+    private lateinit var grid: ScrollView
+    private lateinit var gridList: LinearLayout
+    /** while nothing is being typed: a long press on ⇤ clears the text before the cursor,
+     *  on ⇥ the text after it; the candidate bar then offers 復原 for [UNDO_MS] */
     private lateinit var clearBefore: TextView
     private lateinit var clearAfter: TextView
     private var cleared: CharSequence? = null
     /** the undo text was after the cursor */
     private var clearedAfter = false
-    private val undoTimeout = android.os.Handler(android.os.Looper.getMainLooper())
-    private val endUndo = Runnable { cleared = null; updateClearKey() }
+    private val ui = Handler(Looper.getMainLooper())
+    private val endUndo = Runnable { cleared = null; renderStrip() }
+    /** when the candidates last went away: ⇤ ⇥ appear in their place, so ignore them a moment */
+    private var candidatesGoneAt = 0L
+    /** a short note in the empty candidate bar (長按清除, 已記住：…) */
+    private var flash: String? = null
+    private val endFlash = Runnable { flash = null; renderStrip() }
+    /** learned words ("word\tzhuyin") before the last commit, to spot new ones */
+    private var knownWords: Set<String>? = null
     /** 📋: the recent clips and 常用語, shown in place of the keys */
     private lateinit var clipKey: TextView
     private lateinit var panel: LinearLayout
     private lateinit var panelList: LinearLayout
     private lateinit var panelTabs: List<TextView>
+    /** "已刪除・復原" at the bottom of the 📋 panel */
+    private lateinit var panelUndo: TextView
+    private var panelUndoAction: (() -> Unit)? = null
+    private val endPanelUndo = Runnable { panelUndoAction = null; if (::panelUndo.isInitialized) panelUndo.visibility = View.GONE }
     private var phrasesTab = false
     private val clipboard by lazy { getSystemService(CLIPBOARD_SERVICE) as ClipboardManager }
     private val onCopy = ClipboardManager.OnPrimaryClipChangedListener { keepClip() }
     private var candidates: List<String> = emptyList()
+    /** per candidate: 's' the whole sentence, 'l' a learned word, 'w' other */
+    private var kinds = ""
     private var english = false
     /** when shift was last tapped, to turn a quick second tap into caps lock */
     private var lastShiftTap = 0L
@@ -61,6 +87,12 @@ class ZhuyinImeService : InputMethodService() {
     private var digitLayout = false
     /** key-up events to swallow because we handled their key-down */
     private val consumed = mutableSetOf<Int>()
+
+    private val spPx get() = Palette.sp(this)
+    private fun TextView.size(sp: Float) = setTextSize(TypedValue.COMPLEX_UNIT_PX, sp * spPx)
+    private fun tap(v: View) {
+        if (Prefs.haptics(this)) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -73,6 +105,9 @@ class ZhuyinImeService : InputMethodService() {
         super.onDestroy()
     }
 
+    /** Never the full-screen editor in landscape: the app stays visible above the keys. */
+    override fun onEvaluateFullscreenMode() = false
+
     override fun onCreateInputView(): View {
         val p = Palette.of(this)
         val dp = resources.displayMetrics.density
@@ -83,69 +118,85 @@ class ZhuyinImeService : InputMethodService() {
         stripScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             setBackgroundColor(p.bg)
-            addView(strip)
+            addView(strip, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
         }
-        fun arrow(label: String, delta: Int) = TextView(this).apply {
+        fun barKey(label: String, desc: String, width: Int, size: Float) = TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
             setTextColor(p.ink)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            size(size)
             setBackgroundColor(p.keyFn)
-            layoutParams = LinearLayout.LayoutParams((40 * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT)
-            contentDescription = if (delta < 0) "上一個詞" else "下一個詞"
+            contentDescription = desc
+            layoutParams = LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.MATCH_PARENT)
+                .apply { marginStart = (1 * dp).toInt() }
+        }
+        fun arrow(label: String, delta: Int) = barKey(label, if (delta < 0) "上一個詞" else "下一個詞", (40 * dp).toInt(), 24f).apply {
             visibility = View.GONE
             setOnClickListener {
+                tap(it)
                 if (Native.moveFocus(delta)) refresh()
             }
         }
         prevWord = arrow("‹", -1)
         nextWord = arrow("›", 1)
-        fun clearKey(after: Boolean) = TextView(this).apply {
-            gravity = Gravity.CENTER
-            setTextColor(p.ink)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            setBackgroundColor(p.keyFn)
-            setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                .apply { marginStart = (1 * dp).toInt() }
+        expandKey = barKey("▾", "展開所有候選字", (40 * dp).toInt(), 20f).apply {
+            visibility = View.GONE
             setOnClickListener {
-                it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                if (cleared != null) undoClear() else clearAround(after)
+                tap(it)
+                if (grid.visibility == View.VISIBLE) closeGrid() else openGrid()
+            }
+        }
+        fun clearKey(after: Boolean) = barKey(
+            if (after) "清後 ⇥" else "⇤ 清前",
+            if (after) "清除游標後的文字，長按" else "清除游標前的文字，長按",
+            ViewGroup.LayoutParams.WRAP_CONTENT, 15f,
+        ).apply {
+            setPadding((12 * dp).toInt(), 0, (12 * dp).toInt(), 0)
+            // a tap does nothing but say how: these keys sit where the candidates were
+            setOnClickListener {
+                if (justLostCandidates()) return@setOnClickListener
+                showFlash("長按才會清除" + if (after) "游標後的文字" else "游標前的文字")
+            }
+            setOnLongClickListener {
+                if (justLostCandidates()) return@setOnLongClickListener true
+                it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                clearAround(after)
+                true
             }
         }
         clearBefore = clearKey(false)
         clearAfter = clearKey(true)
-        clipKey = TextView(this).apply {
-            text = "📋"
-            gravity = Gravity.CENTER
-            setTextColor(p.ink)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            setBackgroundColor(p.keyFn)
-            contentDescription = "剪貼簿與常用語"
-            layoutParams = LinearLayout.LayoutParams((46 * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT)
-                .apply { marginStart = (1 * dp).toInt() }
+        clipKey = barKey("📋", "剪貼簿與常用語", (46 * dp).toInt(), 18f).apply {
             setOnClickListener {
-                it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                tap(it)
                 if (panel.visibility == View.VISIBLE) closePanel() else openPanel()
             }
         }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (46 * dp).toInt())
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (46 * dp * Palette.rowScale(this@ZhuyinImeService)).toInt())
             addView(prevWord)
             addView(stripScroll)
             addView(nextWord)
+            addView(expandKey)
             addView(clearBefore)
             addView(clearAfter)
             addView(clipKey)
         }
         keyboard = KeyboardView(this, ::onKey)
-        keyboard.setLabels(Native.keyLabels(Native.currentScheme()))
+        applyScheme()
         panel = buildPanel(p, dp)
+        gridList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        grid = ScrollView(this).apply {
+            setBackgroundColor(p.bg)
+            visibility = View.GONE
+            addView(gridList)
+        }
         val keys = FrameLayout(this).apply {
             addView(keyboard)
             addView(panel)
+            addView(grid)
         }
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -171,27 +222,67 @@ class ZhuyinImeService : InputMethodService() {
         }
     }
 
+    /** Labels, digit layout and the 注/雙 key for the active scheme. */
+    private fun applyScheme() {
+        val id = Native.currentScheme()
+        val labels = Native.keyLabels(id)
+        keyboard.setLabels(labels)
+        digitLayout = labels.lines().any { it.isNotEmpty() && it[0].isDigit() }
+        keyboard.schemeToggle = if (id == Prefs.ZHUYIN) "雙" else "注"
+    }
+
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         Native.reloadSettings() // the settings screen may have changed the scheme
-        val labels = Native.keyLabels(Native.currentScheme())
-        keyboard.setLabels(labels)
-        digitLayout = labels.lines().any { it.isNotEmpty() && it[0].isDigit() }
+        applyScheme()
         Native.cancel()
-        forgetCleared()
+        if (!restarting) forgetCleared()
+        knownWords = null // 同步 may have brought words in
         closePanel()
+        closeGrid()
         val cls = info.inputType and InputType.TYPE_MASK_CLASS
         val variation = info.inputType and InputType.TYPE_MASK_VARIATION
-        val latinOnly = cls == InputType.TYPE_CLASS_TEXT && variation in setOf(
+        val text = cls == InputType.TYPE_CLASS_TEXT
+        val latinOnly = text && variation in setOf(
             InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
             InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
-            InputType.TYPE_TEXT_VARIATION_URI,
+            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_URI,
         )
-        english = latinOnly
+        keyboard.numpad = when (cls) {
+            InputType.TYPE_CLASS_NUMBER -> Numpad.NUMBER
+            InputType.TYPE_CLASS_PHONE -> Numpad.PHONE
+            InputType.TYPE_CLASS_DATETIME -> Numpad.DATETIME
+            else -> Numpad.NONE
+        }
+        keyboard.field = when {
+            text && variation in setOf(InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS) -> Field.EMAIL
+            text && variation == InputType.TYPE_TEXT_VARIATION_URI -> Field.URL
+            else -> Field.TEXT
+        }
+        english = latinOnly || keyboard.numpad != Numpad.NONE
         keyboard.english = english
+        keyboard.shift = Shift.OFF
         keyboard.showTones = Prefs.showTones(this)
-        keyboard.symbols = cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE
+        keyboard.haptics = Prefs.haptics(this)
+        keyboard.sound = Prefs.sound(this)
+        keyboard.symbols = false
+        keyboard.enterLabel = enterLabel(info)
         refresh()
+    }
+
+    /** ⏎, or what the app says Enter does here. */
+    private fun enterLabel(info: EditorInfo): String {
+        val multiLine = info.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0
+        if (multiLine || info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION != 0) return "⏎"
+        return when (info.imeOptions and EditorInfo.IME_MASK_ACTION) {
+            EditorInfo.IME_ACTION_SEARCH -> "搜尋"
+            EditorInfo.IME_ACTION_SEND -> "傳送"
+            EditorInfo.IME_ACTION_GO -> "前往"
+            EditorInfo.IME_ACTION_NEXT -> "下一個"
+            EditorInfo.IME_ACTION_PREVIOUS -> "上一個"
+            EditorInfo.IME_ACTION_DONE -> "完成"
+            else -> "⏎"
+        }
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -216,8 +307,6 @@ class ZhuyinImeService : InputMethodService() {
     // ---- keys ----
 
     private fun onKey(k: KeyDef) {
-        // typing anything else ends the chance to undo a clear
-        if (cleared != null && k.kind != Kind.SHIFT && k.kind != Kind.SYMBOLS && k.kind != Kind.LETTERS) forgetCleared()
         when (k.kind) {
             Kind.CHAR -> typeChar(k.value[0])
             Kind.TEXT -> { commitComposition(); commit(k.value) }
@@ -230,9 +319,10 @@ class ZhuyinImeService : InputMethodService() {
                 english = !english
                 keyboard.english = english
                 keyboard.shift = Shift.OFF
+                renderStrip()
             }
             Kind.SHIFT -> {
-                val now = android.os.SystemClock.uptimeMillis()
+                val now = SystemClock.uptimeMillis()
                 keyboard.shift = when {
                     keyboard.shift == Shift.ONCE && now - lastShiftTap < 400 -> Shift.LOCK
                     keyboard.shift == Shift.OFF -> Shift.ONCE
@@ -241,8 +331,13 @@ class ZhuyinImeService : InputMethodService() {
                 lastShiftTap = now
             }
             Kind.SYMBOLS -> keyboard.symbols = true
-            Kind.LETTERS -> keyboard.symbols = false
+            Kind.LETTERS -> if (keyboard.numpad != Numpad.NONE && !keyboard.symbols) {
+                keyboard.numpad = Numpad.NONE // leave the digit pad for the English letters
+            } else {
+                keyboard.symbols = false
+            }
             Kind.GLOBE -> switchKeyboard()
+            Kind.SCHEME -> toggleScheme()
             // ˉ ˊ ˇ ˋ ˙ after a syllable; ignored when there is nothing to put a tone on
             Kind.TONE -> if (Native.isComposing() && Native.input(k.value[0].code)) refresh()
         }
@@ -256,8 +351,25 @@ class ZhuyinImeService : InputMethodService() {
             refresh()
         } else if (!Native.isComposing() && !c.isLetter()) {
             commit(c.toString())
+        } else {
+            // a key that can't continue the syllable: say so instead of doing nothing
+            keyboard.reject(c)
         }
-        // a letter that can't continue the syllable is ignored
+    }
+
+    /** 雙拼 ↔ 注音（大千）, coming back to the 雙拼 scheme used before. */
+    private fun toggleScheme() {
+        commitComposition()
+        val cur = Native.currentScheme()
+        if (cur == Prefs.ZHUYIN) {
+            Native.setScheme(Prefs.lastShuangpin(this))
+        } else {
+            Prefs.setLastShuangpin(this, cur)
+            Native.setScheme(Prefs.ZHUYIN)
+        }
+        applyScheme()
+        showFlash("已切換到「${schemeName()}」")
+        refresh()
     }
 
     private fun delete() {
@@ -269,12 +381,14 @@ class ZhuyinImeService : InputMethodService() {
         }
     }
 
-    /** Delete everything before (or after) the cursor, keeping it for ↶. */
+    private fun justLostCandidates() = SystemClock.uptimeMillis() - candidatesGoneAt < 300
+
+    /** Delete everything before (or after) the cursor, keeping it for 復原. */
     private fun clearAround(after: Boolean) {
         val ic = currentInputConnection ?: return
         val text = if (after) ic.getTextAfterCursor(100_000, 0) else ic.getTextBeforeCursor(100_000, 0)
         if (text.isNullOrEmpty()) {
-            Toast.makeText(this, if (after) "游標後沒有文字" else "游標前沒有文字", Toast.LENGTH_SHORT).show()
+            showFlash(if (after) "游標後沒有文字" else "游標前沒有文字")
             return
         }
         ic.beginBatchEdit()
@@ -282,37 +396,67 @@ class ZhuyinImeService : InputMethodService() {
         ic.endBatchEdit()
         cleared = text
         clearedAfter = after
-        undoTimeout.removeCallbacks(endUndo)
-        undoTimeout.postDelayed(endUndo, 5000)
-        updateClearKey()
+        ui.removeCallbacks(endUndo)
+        ui.postDelayed(endUndo, UNDO_MS)
+        flash = null
+        renderStrip()
     }
 
+    /**
+     * Put the cleared text back at the start (or end) of the field, where it came from,
+     * keeping what was typed since and the cursor where it is.
+     */
     private fun undoClear() {
         val text = cleared ?: return
-        // text from after the cursor goes back with the cursor in front of it
-        currentInputConnection?.commitText(text, if (clearedAfter) 0 else 1)
+        commitComposition()
+        val ic = currentInputConnection ?: return forgetCleared()
+        val before = ic.getTextBeforeCursor(100_000, 0)
+        val after = ic.getTextAfterCursor(100_000, 0)
+        if (before == null || after == null) {
+            // the app doesn't say where the cursor is: can't put it back safely
+            forgetCleared()
+            showFlash("這個欄位沒辦法復原")
+            return
+        }
+        val selected = ic.getSelectedText(0)?.length ?: 0
+        val cursor = before.length
+        ic.beginBatchEdit()
+        if (clearedAfter) {
+            val end = cursor + selected + after.length
+            ic.setSelection(end, end)
+            ic.commitText(text, 1)
+            ic.setSelection(cursor, cursor + selected)
+        } else {
+            ic.setSelection(0, 0)
+            ic.commitText(text, 1)
+            ic.setSelection(cursor + text.length, cursor + text.length + selected)
+        }
+        ic.endBatchEdit()
         forgetCleared()
     }
 
     private fun forgetCleared() {
-        undoTimeout.removeCallbacks(endUndo)
+        ui.removeCallbacks(endUndo)
         cleared = null
-        updateClearKey()
+        if (::strip.isInitialized) renderStrip()
     }
 
-    private fun updateClearKey() {
-        if (!::clearBefore.isInitialized) return
+    private fun showFlash(msg: String) {
+        flash = msg
+        ui.removeCallbacks(endFlash)
+        ui.postDelayed(endFlash, 2500)
+        renderStrip()
+    }
+
+    private fun updateBarKeys() {
+        if (!::clearBefore.isInitialized || !::grid.isInitialized) return
         val composing = Native.isComposing()
-        val undo = cleared != null
-        // while undo is possible only the key that cleared shows, as ↶
-        clearBefore.text = if (undo) "↶ 復原" else "⇤ 清前"
-        clearBefore.contentDescription = if (undo) "復原剛才清除的文字" else "清除游標前的文字"
-        // the other key keeps its place, so ↶ stays under the finger
-        clearBefore.visibility = when { composing -> View.GONE; undo && clearedAfter -> View.INVISIBLE; else -> View.VISIBLE }
-        clearAfter.text = if (undo) "↶ 復原" else "清後 ⇥"
-        clearAfter.contentDescription = if (undo) "復原剛才清除的文字" else "清除游標後的文字"
-        clearAfter.visibility = when { composing -> View.GONE; undo && !clearedAfter -> View.INVISIBLE; else -> View.VISIBLE }
+        clearBefore.visibility = if (composing) View.GONE else View.VISIBLE
+        clearAfter.visibility = if (composing) View.GONE else View.VISIBLE
         clipKey.visibility = if (composing) View.GONE else View.VISIBLE
+        expandKey.visibility = if (candidates.size > 1) View.VISIBLE else View.GONE
+        expandKey.text = if (grid.visibility == View.VISIBLE) "▴" else "▾"
+        expandKey.contentDescription = if (grid.visibility == View.VISIBLE) "收回候選字" else "展開所有候選字"
     }
 
     // ---- 📋 剪貼簿 / 常用語 ----
@@ -333,7 +477,7 @@ class ZhuyinImeService : InputMethodService() {
         fun tab(label: String, phrases: Boolean) = TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            size(15f)
             layoutParams = LinearLayout.LayoutParams(0, (40 * dp).toInt(), 1f)
             setOnClickListener { phrasesTab = phrases; renderPanel() }
         }
@@ -342,13 +486,30 @@ class ZhuyinImeService : InputMethodService() {
             text = "⌨ 鍵盤"
             gravity = Gravity.CENTER
             setTextColor(p.ink)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            size(15f)
             setBackgroundColor(p.keyFn)
+            contentDescription = "回到鍵盤"
             setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (40 * dp).toInt())
             setOnClickListener { closePanel() }
         }
         panelList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        panelUndo = TextView(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(p.bg)
+            setBackgroundColor(p.ink)
+            size(15f)
+            setPadding((16 * dp).toInt(), 0, (16 * dp).toInt(), 0)
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (44 * dp).toInt())
+            setOnClickListener {
+                val action = panelUndoAction ?: return@setOnClickListener
+                ui.removeCallbacks(endPanelUndo)
+                endPanelUndo.run()
+                action()
+                renderPanel()
+            }
+        }
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(p.bg)
@@ -362,11 +523,23 @@ class ZhuyinImeService : InputMethodService() {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
                 addView(panelList)
             })
+            addView(panelUndo)
         }
+    }
+
+    /** "已刪除…・復原" for 5 seconds at the bottom of the panel. */
+    private fun offerPanelUndo(msg: String, action: () -> Unit) {
+        panelUndoAction = action
+        panelUndo.text = "$msg　・　復原"
+        panelUndo.contentDescription = "$msg，點兩下復原"
+        panelUndo.visibility = View.VISIBLE
+        ui.removeCallbacks(endPanelUndo)
+        ui.postDelayed(endPanelUndo, 5000)
     }
 
     private fun openPanel() {
         commitComposition()
+        closeGrid()
         keepClip() // in case it was copied while the keyboard was not running
         // the panel takes the keys' place, at the same height
         panel.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, keyboard.height)
@@ -378,7 +551,14 @@ class ZhuyinImeService : InputMethodService() {
     private fun closePanel() {
         if (!::panel.isInitialized) return
         panel.visibility = View.GONE
-        keyboard.visibility = View.VISIBLE
+        ui.removeCallbacks(endPanelUndo)
+        endPanelUndo.run()
+        keyboard.visibility = if (::grid.isInitialized && grid.visibility == View.VISIBLE) View.INVISIBLE else View.VISIBLE
+    }
+
+    private fun ago(t: Long): String {
+        val min = ((System.currentTimeMillis() - t) / 60_000).toInt()
+        return if (min < 1) "剛剛" else "$min 分鐘前"
     }
 
     private fun renderPanel() {
@@ -386,65 +566,188 @@ class ZhuyinImeService : InputMethodService() {
         val dp = resources.displayMetrics.density
         panelTabs.forEachIndexed { i, t ->
             val on = (i == 1) == phrasesTab
+            t.isSelected = on
             t.setTextColor(if (on) p.initial else p.muted)
             t.setBackgroundColor(if (on) p.key else p.bg)
+            t.contentDescription = t.text.toString() + if (on) "，已選取" else ""
         }
         panelList.removeAllViews()
-        val items = if (phrasesTab) Clips.phrases(this) else Clips.recent(this)
-        if (items.isEmpty()) {
-            panelList.addView(TextView(this).apply {
-                text = when {
-                    phrasesTab -> "還沒有常用語。\n在「剪貼簿」裡按 ☆，就能把複製的文字存成常用語。"
-                    !Prefs.keepClips(this@ZhuyinImeService) -> "沒有記錄複製的文字（可在 App 的設定裡打開）。"
-                    else -> "最近 1 小時沒有複製的文字。\n複製的內容只存在這台手機，1 小時後自動刪除。"
-                }
-                setTextColor(p.muted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                setPadding((16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt())
-            })
+        fun note(s: String) = panelList.addView(TextView(this).apply {
+            text = s
+            setTextColor(p.muted)
+            size(14f)
+            setPadding((16 * dp).toInt(), (12 * dp).toInt(), (16 * dp).toInt(), (12 * dp).toInt())
+        })
+        fun button(label: String, primary: Boolean, action: () -> Unit) = TextView(this).apply {
+            text = label
+            gravity = Gravity.CENTER
+            setTextColor(if (primary) p.bg else p.ink)
+            size(15f)
+            background = GradientDrawable().apply { cornerRadius = 8 * dp; setColor(if (primary) p.initial else p.keyFn) }
+            setPadding((18 * dp).toInt(), 0, (18 * dp).toInt(), 0)
+            minHeight = (44 * dp).toInt()
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, (44 * dp).toInt())
+                .apply { setMargins((8 * dp).toInt(), (6 * dp).toInt(), 0, (6 * dp).toInt()) }
+            setOnClickListener { tap(it); action() }
         }
+        fun buttons(vararg b: TextView) = panelList.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding((8 * dp).toInt(), 0, (8 * dp).toInt(), 0)
+            b.forEach { addView(it) }
+        })
+
+        if (!phrasesTab && !Prefs.clipsAsked(this)) {
+            // the first 📋: ask before keeping anything that is copied
+            note("要讓鍵盤記下你複製的文字，方便在這裡貼上嗎？\n只存在這台手機、1 小時後自動刪除，密碼等敏感內容不記。之後可在 App 的設定裡改。")
+            buttons(
+                button("好，記錄", true) { Prefs.setKeepClips(this, true); keepClip(); renderPanel() },
+                button("不用", false) { Prefs.setKeepClips(this, false); renderPanel() },
+            )
+            return
+        }
+
         fun small(label: String, desc: String, action: () -> Unit) = TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
             setTextColor(p.muted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            size(18f)
             contentDescription = desc
             layoutParams = LinearLayout.LayoutParams((48 * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT)
-            setOnClickListener { action() }
+            setOnClickListener { tap(it); action() }
         }
-        items.forEach { item ->
-            panelList.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setBackgroundColor(p.key)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                    .apply { setMargins((6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt(), 0) }
+        fun row(item: String, sub: String?, actions: List<TextView>) = panelList.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(p.key)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { setMargins((6 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt(), 0) }
+            addView(LinearLayout(this@ZhuyinImeService).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = (44 * dp).toInt()
+                setPadding((12 * dp).toInt(), (6 * dp).toInt(), (6 * dp).toInt(), (6 * dp).toInt())
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                contentDescription = "貼上：$item" + (sub?.let { "，$it" } ?: "")
                 addView(TextView(this@ZhuyinImeService).apply {
                     text = item
                     setTextColor(p.ink)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                    size(16f)
                     maxLines = 2
                     ellipsize = android.text.TextUtils.TruncateAt.END
-                    minHeight = (44 * dp).toInt()
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding((12 * dp).toInt(), (6 * dp).toInt(), (6 * dp).toInt(), (6 * dp).toInt())
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    contentDescription = "貼上：$item"
-                    setOnClickListener {
-                        it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        commit(item)
-                        closePanel()
-                    }
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 })
-                if (!phrasesTab) addView(small("☆", "存成常用語") {
-                    val added = Clips.addPhrase(this@ZhuyinImeService, item)
-                    Toast.makeText(this@ZhuyinImeService, if (added) "已存成常用語" else "常用語裡已經有了", Toast.LENGTH_SHORT).show()
+                if (sub != null) addView(TextView(this@ZhuyinImeService).apply {
+                    text = sub
+                    setTextColor(p.muted)
+                    size(12f)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 })
-                addView(small("✕", "刪除") {
-                    if (phrasesTab) Clips.removePhrase(this@ZhuyinImeService, item) else Clips.remove(this@ZhuyinImeService, item)
-                    renderPanel()
-                })
+                setOnClickListener {
+                    tap(it)
+                    commit(item)
+                    closePanel()
+                }
             })
+            actions.forEach { addView(it) }
+        })
+
+        if (phrasesTab) {
+            val phrases = Clips.phrases(this)
+            buttons(button("＋ 新增常用語", false) { editPhrase(-1) })
+            if (phrases.isEmpty()) note("還沒有常用語。\n按「＋ 新增常用語」，或在「剪貼簿」裡按 ☆ 把複製的文字存起來。")
+            phrases.forEachIndexed { i, item ->
+                row(item, null, listOf(
+                    small("✎", "編輯：$item") { editPhrase(i) },
+                    small("✕", "刪除：$item") {
+                        Clips.removePhrase(this, item)
+                        renderPanel()
+                        offerPanelUndo("已刪除常用語") { Clips.insertPhrase(this, i, item) }
+                    },
+                ))
+            }
+            return
         }
+        val clips = Clips.recentClips(this)
+        if (clips.isEmpty()) {
+            note(
+                if (!Prefs.keepClips(this)) "沒有記錄複製的文字（可在 App 的設定裡打開）。"
+                else "最近 1 小時沒有複製的文字。\n複製的內容只存在這台手機，1 小時後自動刪除。"
+            )
+            return
+        }
+        buttons(button("全部清除", false) {
+            Clips.clearRecent(this)
+            renderPanel()
+            offerPanelUndo("已清除 ${clips.size} 筆") { Clips.restore(this, clips) }
+        })
+        val phrases = Clips.phrases(this).toSet()
+        clips.forEach { clip ->
+            val saved = clip.text in phrases
+            row(clip.text, ago(clip.time), listOf(
+                small(if (saved) "★" else "☆", if (saved) "已存成常用語" else "存成常用語") {
+                    if (!saved) Clips.addPhrase(this, clip.text)
+                    renderPanel()
+                    if (!saved) offerPanelUndo("已存成常用語") { Clips.removePhrase(this, clip.text) }
+                },
+                small("✕", "刪除：${clip.text}") {
+                    val removed = Clips.remove(this, clip.text)
+                    renderPanel()
+                    if (removed != null) offerPanelUndo("已刪除") { Clips.restore(this, listOf(removed)) }
+                },
+            ))
+        }
+    }
+
+    /** Typing a phrase needs a text field: open the small editor (which uses this keyboard). */
+    private fun editPhrase(index: Int) {
+        closePanel()
+        startActivity(Intent(this, PhraseEditActivity::class.java)
+            .putExtra(PhraseEditActivity.EXTRA_INDEX, index)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    // ---- ▾ all candidates ----
+
+    private fun openGrid() {
+        if (candidates.isEmpty()) return
+        closePanel()
+        grid.layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, keyboard.height)
+        grid.visibility = View.VISIBLE
+        keyboard.visibility = View.INVISIBLE
+        renderGrid()
+        updateBarKeys()
+    }
+
+    private fun closeGrid() {
+        if (!::grid.isInitialized || grid.visibility != View.VISIBLE) return
+        grid.visibility = View.GONE
+        if (panel.visibility != View.VISIBLE) keyboard.visibility = View.VISIBLE
+        updateBarKeys()
+    }
+
+    /** Candidates in rows of four cells; longer words take two cells, a sentence the whole row. */
+    private fun renderGrid() {
+        val p = Palette.of(this)
+        val dp = resources.displayMetrics.density
+        gridList.removeAllViews()
+        var row: LinearLayout? = null
+        var used = 0
+        candidates.forEachIndexed { i, word ->
+            val cells = when {
+                kinds.getOrNull(i) == 's' || word.length > 4 -> 4
+                word.length > 2 -> 2
+                else -> 1
+            }
+            if (row == null || used + cells > 4) {
+                row?.let { if (used < 4) it.addView(View(this), LinearLayout.LayoutParams(0, 1, (4 - used).toFloat())) }
+                row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                gridList.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (52 * dp).toInt()))
+                used = 0
+            }
+            row!!.addView(candidateView(i, word, p, dp, grid = true), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, cells.toFloat())
+                .apply { setMargins((3 * dp).toInt(), (3 * dp).toInt(), (3 * dp).toInt(), (3 * dp).toInt()) })
+            used += cells
+        }
+        row?.let { if (used < 4) it.addView(View(this), LinearLayout.LayoutParams(0, 1, (4 - used).toFloat())) }
     }
 
     private fun enter() {
@@ -472,17 +775,32 @@ class ZhuyinImeService : InputMethodService() {
 
     private fun commitComposition() {
         if (!Native.isComposing()) return
-        val text = Native.commit()
-        currentInputConnection?.commitText(text, 1)
+        noticeLearned {
+            val text = Native.commit()
+            currentInputConnection?.commitText(text, 1)
+        }
         refresh()
     }
 
     private fun pick(index: Int) {
-        val done = Native.select(index)
-        if (done != null) {
-            currentInputConnection?.commitText(done, 1)
+        noticeLearned {
+            val done = Native.select(index)
+            if (done != null) currentInputConnection?.commitText(done, 1)
         }
         refresh()
+    }
+
+    private fun learnedWords(): Set<String> =
+        Native.userWords(100_000).lineSequence().filter { it.isNotEmpty() }.map { it.substringBeforeLast('\t') }.toSet()
+
+    /** Run a commit and, if it taught the engine a new word of two or more characters, say so. */
+    private fun noticeLearned(commit: () -> Unit) {
+        val before = knownWords ?: learnedWords()
+        commit()
+        val now = learnedWords()
+        knownWords = now
+        val new = (now - before).map { it.substringBefore('\t') }.filter { it.codePointCount(0, it.length) >= 2 }.distinct()
+        if (new.isNotEmpty()) showFlash("已記住：" + new.take(3).joinToString("、"))
     }
 
     /** Show the preedit in the editor and the candidates in the strip. */
@@ -508,52 +826,136 @@ class ZhuyinImeService : InputMethodService() {
             prevWord.visibility = if (fStart > 0) View.VISIBLE else View.GONE
             nextWord.visibility = if (fStart >= 0 && fStart + fLen < pre.length) View.VISIBLE else View.GONE
         }
+        val had = candidates.isNotEmpty()
         candidates = if (pre.isEmpty()) emptyList() else Native.candidates(60).split('\n').filter { it.isNotEmpty() }
+        kinds = if (candidates.isEmpty()) "" else Native.candidateKinds(60)
+        if (had && candidates.isEmpty()) candidatesGoneAt = SystemClock.uptimeMillis()
         if (::keyboard.isInitialized) {
             keyboard.composing = pre.isNotEmpty()
-            keyboard.awaitingFinal = Native.awaitingFinal()
+            val awaiting = Native.awaitingFinal()
+            keyboard.accepted = if (awaiting) Native.acceptedKeys(keyboard.charKeys()) else null
+            keyboard.awaitingFinal = awaiting
         }
-        if (::strip.isInitialized) renderStrip()
-        updateClearKey()
+        if (::strip.isInitialized) {
+            if (candidates.isEmpty()) closeGrid() else if (grid.visibility == View.VISIBLE) renderGrid()
+            renderStrip()
+        }
+    }
+
+    private fun candidateView(i: Int, word: String, p: Palette, dp: Float, grid: Boolean) = TextView(this).apply {
+        val kind = kinds.getOrNull(i) ?: 'w'
+        text = if (kind == 'l') {
+            // learned: a small dot at the top right
+            SpannableString("$word•").apply {
+                val n = word.length
+                setSpan(SuperscriptSpan(), n, n + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(RelativeSizeSpan(0.6f), n, n + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(ForegroundColorSpan(p.final), n, n + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        } else word
+        setTextColor(if (kind == 's') p.initial else p.ink)
+        size(20f)
+        gravity = Gravity.CENTER
+        isSingleLine = true
+        contentDescription = word + when (kind) { 's' -> "，整句"; 'l' -> "，學過的詞"; else -> "" }
+        if (kind == 's') {
+            // the whole sentence: framed, not only red
+            background = GradientDrawable().apply {
+                cornerRadius = 6 * dp
+                setStroke((1.5f * dp).toInt(), p.initial)
+                setColor(p.key)
+            }
+        } else if (grid) {
+            background = GradientDrawable().apply { cornerRadius = 6 * dp; setColor(p.key) }
+        }
+        if (grid) {
+            ellipsize = android.text.TextUtils.TruncateAt.START
+        } else {
+            setPadding((12 * dp).toInt(), (4 * dp).toInt(), (12 * dp).toInt(), (4 * dp).toInt())
+            // a long sentence (the first candidate) keeps the other words in view: its
+            // beginning gives way, the end just typed stays
+            if (i == 0) {
+                maxWidth = (resources.displayMetrics.widthPixels * 0.6).toInt()
+                ellipsize = android.text.TextUtils.TruncateAt.START
+            }
+        }
+        setOnClickListener {
+            tap(it)
+            closeGrid()
+            pick(i)
+        }
+        // long press: forget a wrongly learned word (Option + digit on a computer)
+        setOnLongClickListener { v ->
+            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            PopupMenu(this@ZhuyinImeService, v).apply {
+                // the whole sentence is never a learned word: nothing to forget
+                menu.add(0, 1, 0, if (kind == 's') "整句不用忘記" else "忘記這個詞「$word」").isEnabled = kind != 's'
+                menu.add(0, 2, 1, "取消")
+                setOnMenuItemClickListener { item ->
+                    if (item.itemId == 1) {
+                        val msg = if (Native.forget(i)) "已忘記「$word」，以後不會優先出現"
+                        else "「$word」不是學來的詞，不用忘記"
+                        knownWords = null
+                        Toast.makeText(this@ZhuyinImeService, msg, Toast.LENGTH_SHORT).show()
+                        refresh()
+                    }
+                    true
+                }
+                show()
+            }
+            true
+        }
     }
 
     private fun renderStrip() {
+        if (!::strip.isInitialized) return
         val p = Palette.of(this)
         val dp = resources.displayMetrics.density
         strip.removeAllViews()
         if (candidates.isEmpty()) {
+            val undo = cleared
+            val msg = flash
             strip.addView(TextView(this).apply {
-                text = if (english) "English" else "注音雙拼 · " + schemeName()
                 setTextColor(p.muted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                setPadding((14 * dp).toInt(), 0, 0, 0)
-            })
+                size(14f)
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
+                when {
+                    msg != null -> text = msg
+                    undo != null -> {
+                        val n = undo.toString().let { it.codePointCount(0, it.length) }
+                        text = "已清除 $n 字・"
+                    }
+                    else -> text = if (english) "English" else "注音雙拼 · " + schemeName()
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            if (msg == null && undo != null) {
+                strip.addView(TextView(this).apply {
+                    text = "↶ 復原"
+                    setTextColor(p.initial)
+                    size(16f)
+                    gravity = Gravity.CENTER
+                    contentDescription = "復原剛才清除的文字"
+                    background = GradientDrawable().apply { cornerRadius = 6 * dp; setColor(p.key) }
+                    setPadding((14 * dp).toInt(), 0, (14 * dp).toInt(), 0)
+                    setOnClickListener { tap(it); undoClear() }
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    .apply { setMargins(0, (6 * dp).toInt(), 0, (6 * dp).toInt()) })
+            }
         }
         candidates.forEachIndexed { i, word ->
-            strip.addView(TextView(this).apply {
-                text = word
-                setTextColor(if (i == 0) p.initial else p.ink)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
-                setPadding((14 * dp).toInt(), (6 * dp).toInt(), (14 * dp).toInt(), (6 * dp).toInt())
-                // a long sentence (the first candidate) keeps the other words in view: its
-                // beginning gives way, the end just typed stays
-                isSingleLine = true
-                if (i == 0) {
-                    maxWidth = (resources.displayMetrics.widthPixels * 0.6).toInt()
-                    ellipsize = android.text.TextUtils.TruncateAt.START
-                }
-                setOnClickListener { pick(i) }
-                // long press: forget a wrongly learned word (Option + digit on a computer)
-                setOnLongClickListener {
-                    it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    val msg = if (Native.forget(i)) "已忘掉「$word」" else "「$word」不是學來的詞"
-                    Toast.makeText(this@ZhuyinImeService, msg, Toast.LENGTH_SHORT).show()
-                    refresh()
-                    true
-                }
-            })
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            if (kinds.getOrNull(i) == 's') lp.setMargins((4 * dp).toInt(), (5 * dp).toInt(), (4 * dp).toInt(), (5 * dp).toInt())
+            strip.addView(candidateView(i, word, p, dp, grid = false), lp)
+            if (kinds.getOrNull(i) == 's' && i + 1 < candidates.size) {
+                // a line between the sentence and the single words
+                strip.addView(View(this).apply { setBackgroundColor(p.keyFn) },
+                    LinearLayout.LayoutParams((1.5f * dp).toInt(), ViewGroup.LayoutParams.MATCH_PARENT)
+                        .apply { setMargins((4 * dp).toInt(), (10 * dp).toInt(), (4 * dp).toInt(), (10 * dp).toInt()) })
+            }
         }
         stripScroll.scrollTo(0, 0)
+        updateBarKeys()
     }
 
     private fun schemeName(): String {
@@ -615,5 +1017,10 @@ class ZhuyinImeService : InputMethodService() {
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
         if (consumed.remove(keyCode)) return true
         return super.onKeyUp(keyCode, event)
+    }
+
+    companion object {
+        /** how long 復原 stays after ⇤ / ⇥ */
+        const val UNDO_MS = 10_000L
     }
 }

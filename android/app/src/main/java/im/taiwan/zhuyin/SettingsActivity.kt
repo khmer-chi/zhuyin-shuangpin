@@ -5,10 +5,12 @@ import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
 import android.util.TypedValue
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -16,10 +18,17 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
 
-/** Launcher screen: how to enable the keyboard, scheme choice, a test field, licences. */
+/** Launcher screen: three steps to start (enable, switch, try), scheme choice with its key map, tips, settings, licences. */
 class SettingsActivity : Activity() {
-    private lateinit var status: TextView
+    private lateinit var step1: TextView
+    private lateinit var step2: TextView
+    private lateinit var tryField: EditText
+    private lateinit var tryHint: TextView
+    private lateinit var keyMap: KeyboardView
+    private lateinit var keyMapToggle: Button
     private lateinit var syncStatus: TextView
+    private lateinit var group: RadioGroup
+    private val radioIds = mutableMapOf<String, Int>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,93 +39,126 @@ class SettingsActivity : Activity() {
 
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad * 2, pad, pad)
+            setPadding(pad, pad, pad, pad)
         }
-        fun heading(s: String) = col.addView(TextView(this).apply {
+        fun heading(s: String) = TextView(this).apply {
             text = s
             setTextColor(p.initial)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             setPadding(0, pad, 0, (6 * dp).toInt())
-        })
-        fun body(s: String, size: Float = 15f) = col.addView(TextView(this).apply {
+        }.also { col.addView(it) }
+        fun body(s: String, size: Float = 15f, color: Int = p.ink) = TextView(this).apply {
             text = s
-            setTextColor(p.ink)
+            setTextColor(color)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
             setLineSpacing(0f, 1.25f)
-        })
-        fun button(s: String, onClick: () -> Unit) = col.addView(Button(this).apply {
+        }.also { col.addView(it) }
+        fun button(s: String, onClick: () -> Unit) = Button(this).apply {
             text = s
             isAllCaps = false
             setOnClickListener { onClick() }
+        }.also { col.addView(it) }
+        fun check(s: String, on: Boolean, onChange: (Boolean) -> Unit) = col.addView(CheckBox(this).apply {
+            text = s
+            setTextColor(p.ink)
+            isChecked = on
+            setOnCheckedChangeListener { _, v -> onChange(v) }
         })
 
-        status = TextView(this).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setPadding(0, (4 * dp).toInt(), 0, 0)
-        }
-        col.addView(status)
-
-        // test field near the top so it stays above the keyboard
-        col.addView(EditText(this).apply {
-            hint = "試打：自然碼 vs wf 空白 → 中文"
-            minLines = 2
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        })
-
-        button("練習打字") { startActivity(Intent(this, PracticeActivity::class.java)) }
-        body("打字時顯示注音，第一個候選字是整句，空白送出。詞庫沒有的詞（例如「優化」），先選「優」再選「化」，下次就會記成一個詞。")
-
-        heading("1. 啟用鍵盤")
-        body("設定 → 系統 → 語言與輸入設定 → 螢幕小鍵盤 → 管理鍵盤 → 開啟「注音雙拼」。\n（各家手機的選單名稱略有不同）")
-        body("開啟時 Android 會提醒「這個輸入法可能會收集你輸入的所有文字，包括密碼和信用卡號」。這是系統對所有非內建鍵盤的固定警告，按「確定」即可。注音雙拼的選字和學詞都在手機上完成，不會上傳你打的字；在密碼欄位會自動切成英文，不經過選字，也不會記下來。")
+        step1 = heading("")
+        body("設定 → 系統 → 語言與輸入設定 → 螢幕小鍵盤 → 管理鍵盤 → 開啟「注音雙拼」。（各家手機的選單名稱略有不同）")
+        body("開啟時 Android 會提醒「這個輸入法可能會收集你輸入的所有文字，包括密碼和信用卡號」。這是系統對所有非內建鍵盤的固定警告，按「確定」即可。注音雙拼的選字和學詞都在手機上完成，不會上傳你打的字；在密碼欄位會自動切成英文，不經過選字，也不會記下來。", 14f, p.muted)
         button("開啟鍵盤設定") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
-        heading("2. 切換到注音雙拼")
-        body("在任何輸入框長按空白鍵旁的 🌐，或用下面的按鈕選擇鍵盤。")
+
+        step2 = heading("")
+        body("按下面的按鈕，在清單裡選「注音雙拼」。之後打字時，鍵盤上的 🌐 可以切到其他鍵盤。")
         button("選擇輸入法") {
             (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
         }
 
+        heading("步驟 3　試打看看")
+        tryHint = body("")
+        // the test field right after the steps, so it stays above the keyboard
+        tryField = EditText(this).apply {
+            minLines = 2
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        col.addView(tryField)
+        body("剛開始會比較慢，每天練 3 分鐘，約一兩週就會順手。", 14f, p.muted)
+        button("練習打字") { startActivity(Intent(this, PracticeActivity::class.java)) }
+
         heading("鍵位方案")
+        body("每個字固定兩鍵：先按聲母、再按韻母，按鍵上會顯示注音。不確定就用預設的「自然碼雙拼」。", 14f)
         val current = Native.currentScheme()
-        val group = RadioGroup(this)
+        group = RadioGroup(this)
         Native.schemes().lines().filter { it.isNotBlank() }.forEach { line ->
             val parts = line.split('\t', limit = 2)
             val id = parts[0]
             val name = parts.getOrElse(1) { id }
             // each button needs its own view id, or the group can't uncheck the others
-            val button = RadioButton(this).apply {
-                this.id = android.view.View.generateViewId()
+            val radio = RadioButton(this).apply {
+                this.id = View.generateViewId()
                 text = name
                 setTextColor(p.ink)
-                setOnClickListener { Native.setScheme(id) }
+                setOnClickListener {
+                    Native.setScheme(id)
+                    if (id != Prefs.ZHUYIN) Prefs.setLastShuangpin(this@SettingsActivity, id)
+                    showScheme()
+                }
             }
-            group.addView(button)
-            if (id == current) group.check(button.id)
+            radioIds[id] = radio.id
+            group.addView(radio)
+            if (id == current) group.check(radio.id)
         }
         col.addView(group)
+        body("鍵位圖（目前選的方案）", 14f, p.muted)
+        keyMap = KeyboardView(this) {}.apply {
+            showTones = false
+            haptics = false
+            // a picture of the keys, not a keyboard (TalkBack skips it; the text below says the same)
+            setOnTouchListener { _, _ -> true }
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        col.addView(keyMap, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        keyMapToggle = button("看韻母（第二鍵）") {
+            keyMap.awaitingFinal = !keyMap.awaitingFinal
+            keyMapToggle.text = if (keyMap.awaitingFinal) "看聲母（第一鍵）" else "看韻母（第二鍵）"
+        }
+        body("紅字是聲母（第一鍵），藍字是韻母（第二鍵）；一鍵有兩個韻母時上下排。", 13f, p.muted)
+
+        heading("使用技巧")
+        body(
+            "・一字兩鍵：先聲母、後韻母；按完第一鍵後，接不上的鍵會變淡。\n" +
+                "・打一整句再按空白，第一個候選（有框的）就是整句。\n" +
+                "・整句裡有字選錯：用候選列兩旁的 ‹ › 換到那個詞，再點正確的字。\n" +
+                "・▾ 可以展開全部候選字。\n" +
+                "・學錯的詞：長按候選字 →「忘記」。候選字右上有小點的是你學過的詞。\n" +
+                "・⇤ 清前／清後 ⇥ 要「長按」才會清除游標前／後的文字；清除後 10 秒內可以按「復原」。\n" +
+                "・📋 可以貼上最近複製的文字和常用語。\n" +
+                "・最下排 🌐 旁的「注」切到一般注音（大千）鍵盤，再按「雙」切回原本的雙拼方案。",
+            14f,
+        )
 
         heading("聲調鍵")
-        col.addView(android.widget.CheckBox(this).apply {
-            text = "顯示 ˉ ˊ ˇ ˋ ˙ 一排（打完一個字可以補聲調，選字會少很多）"
-            setTextColor(p.ink)
-            isChecked = Prefs.showTones(this@SettingsActivity)
-            setOnCheckedChangeListener { _, on -> Prefs.setShowTones(this@SettingsActivity, on) }
-        })
+        check("顯示 ˉ ˊ ˇ ˋ ˙ 一排（打完一個字可以補聲調，選字會少很多）", Prefs.showTones(this)) { Prefs.setShowTones(this, it) }
+
+        heading("按鍵回饋")
+        check("按鍵震動", Prefs.haptics(this)) { Prefs.setHaptics(this, it) }
+        check("按鍵音", Prefs.sound(this)) { Prefs.setSound(this, it) }
+
+        heading("學過的詞")
+        body("看看鍵盤記住了哪些詞，刪掉學錯的，或全部重設。", 14f)
+        button("學過的詞") { startActivity(Intent(this, LearnedWordsActivity::class.java)) }
 
         heading("剪貼簿")
-        body("鍵盤上方的 📋 可以貼上最近複製的文字和常用語。複製紀錄只存在這台手機、1 小時後自動刪除，密碼等敏感內容不記。")
-        col.addView(android.widget.CheckBox(this).apply {
-            text = "記錄複製過的文字"
-            setTextColor(p.ink)
-            isChecked = Prefs.keepClips(this@SettingsActivity)
-            setOnCheckedChangeListener { _, on ->
-                Prefs.setKeepClips(this@SettingsActivity, on)
-                if (!on) Clips.clearRecent(this@SettingsActivity)
-            }
-        })
+        body("鍵盤上方的 📋 可以貼上最近複製的文字和常用語。複製紀錄只存在這台手機、1 小時後自動刪除，密碼等敏感內容不記。", 14f)
+        check("記錄複製過的文字", Prefs.keepClips(this)) { on ->
+            Prefs.setKeepClips(this, on)
+            if (!on) Clips.clearRecent(this)
+        }
 
         heading("同步")
-        body("在多台裝置間同步學過的詞（端對端加密，可不使用）。")
+        body("在多台裝置間同步學過的詞（端對端加密，可不使用）。", 14f)
         syncStatus = TextView(this).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(p.muted)
@@ -146,17 +188,48 @@ class SettingsActivity : Activity() {
                 insets
             }
         })
+        showScheme()
     }
 
     override fun onResume() {
         super.onResume()
-        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-        val enabled = imm.enabledInputMethodList.any { it.packageName == packageName }
-        val p = Palette.of(this)
-        status.text = if (enabled) "✓ 已啟用" else "尚未啟用 — 請依步驟 1 開啟"
-        status.setTextColor(if (enabled) p.final else p.initial)
+        // the keyboard's 注/雙 key may have changed the scheme
+        Native.reloadSettings()
+        radioIds[Native.currentScheme()]?.let { if (group.checkedRadioButtonId != it) group.check(it) }
+        showScheme()
+        showSteps()
         showSyncStatus()
         Sync.quietSync(this) { showSyncStatus() }
+    }
+
+    /** The input method picker is a dialog: no onResume when it closes. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) showSteps()
+    }
+
+    private fun showSteps() {
+        val p = Palette.of(this)
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        val enabled = imm.enabledInputMethodList.any { it.packageName == packageName }
+        val current = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+            ?.startsWith("$packageName/") == true
+        step1.text = if (enabled) "✓ 步驟 1　啟用鍵盤（已完成）" else "步驟 1　啟用鍵盤"
+        step1.setTextColor(if (enabled) p.final else p.initial)
+        step2.text = if (current) "✓ 步驟 2　切換成注音雙拼（已完成）" else "步驟 2　切換成注音雙拼"
+        step2.setTextColor(if (current) p.final else p.initial)
+    }
+
+    /** The try-it hint and the key map follow the chosen scheme. */
+    private fun showScheme() {
+        val id = Native.currentScheme()
+        keyMap.setLabels(Native.keyLabels(id))
+        val keys = Native.drillStart("中文", "ㄓㄨㄥ ㄨㄣˊ")?.lines()?.joinToString("") { it.substringAfterLast('\t') }
+        val text = if (keys.isNullOrEmpty()) "點下面的框，用注音雙拼打字。"
+        else "點下面的框，打 " + keys.map { if (it == ' ') "空白" else it.uppercaseChar().toString() }.joinToString(" ") +
+            "，再按空白 → 中文"
+        tryHint.text = text
+        tryField.hint = text.substringAfter("打 ").let { "試打：$it" }
     }
 
     private fun showSyncStatus() {

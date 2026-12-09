@@ -33,6 +33,21 @@
             android:label="練習打字" />
 
         <activity
+            android:name=".LearnedWordsActivity"
+            android:exported="false"
+            android:label="學過的詞"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 常用語 editor, opened from the keyboard's 📋 panel -->
+        <activity
+            android:name=".PhraseEditActivity"
+            android:exported="false"
+            android:label="常用語"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:windowSoftInputMode="adjustResize|stateVisible" />
+
+        <activity
             android:name=".SyncActivity"
             android:exported="false"
             android:label="同步"

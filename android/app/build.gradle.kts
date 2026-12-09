@@ -54,6 +54,8 @@ android {
 }
 
 dependencies {
+    // ExploreByTouchHelper: TalkBack reads the keys drawn on the keyboard's canvas
+    implementation("androidx.customview:customview:1.1.0")
     // Google sign-in for 同步 (Credential Manager)
     implementation("androidx.credentials:credentials:1.6.0")
     implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
