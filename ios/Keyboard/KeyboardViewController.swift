@@ -34,6 +34,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
         keyboard.globeTarget = self
         keyboard.showsGlobe = needsInputModeSwitchKey
         keyboard.rebuild()
+        keyboard.closeClipPanel()
         heightConstraint?.constant = keyboard.preferredHeight // 注音 has five rows
     }
 

@@ -36,6 +36,8 @@ enum KeyAction: Equatable {
     case clear(after: Bool)
     /// put back what the last clear took, for a few seconds after it
     case undoClear
+    /// type this text (from the 📋 panel)
+    case paste(String)
 }
 
 enum KeyboardLayer: Equatable {
@@ -99,6 +101,9 @@ final class KeyboardLogic {
             clear(after: after)
         case .undoClear:
             undoClear()
+        case .paste(let text):
+            if composer.isComposing { commit() }
+            host?.insert(text)
         case .candidate(let i):
             if let text = composer.select(i) {
                 host?.commitMarked(text)

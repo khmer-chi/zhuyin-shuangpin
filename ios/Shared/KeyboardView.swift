@@ -160,6 +160,10 @@ final class KeyboardView: UIView {
     /// practice has no text to clear
     var showsClearKeys = true { didSet { refreshClearKeys(); setNeedsLayout() } }
     private static let clearKeyWidth: CGFloat = 64
+    /// 📋: the 剪貼簿 / 常用語 panel, shown over the keys
+    private let clipKey = UIButton(type: .system)
+    private static let clipKeyWidth: CGFloat = 48
+    private lazy var clipPanel = ClipPanel(logic: logic)
     private var keys: [[KeyCap]] = []
     private var repeatTimer: Timer?
 
@@ -190,6 +194,15 @@ final class KeyboardView: UIView {
             b.addTarget(self, action: #selector(clearTap(_:)), for: .touchUpInside)
             addSubview(b)
         }
+        clipKey.backgroundColor = Palette.special
+        clipKey.setTitle("📋", for: .normal)
+        clipKey.titleLabel?.font = .systemFont(ofSize: 18)
+        clipKey.accessibilityLabel = "剪貼簿與常用語"
+        clipKey.addTarget(self, action: #selector(clipTap), for: .touchUpInside)
+        addSubview(clipKey)
+        clipPanel.isHidden = true
+        clipPanel.onClose = { [weak self] in self?.clipPanel.isHidden = true }
+        addSubview(clipPanel)
         logic.onChange = { [weak self] in self?.refresh() }
         rebuild()
     }
@@ -313,7 +326,7 @@ final class KeyboardView: UIView {
             case .enter: cap.setPlain(logic.candidates.isEmpty ? "換行" : "確定", size: 15)
             case .toggleLanguage: cap.setPlain(logic.chinese ? "中" : "英", size: 17)
             case .layer(let l): cap.setPlain(l == .symbols ? "123" : "ㄅㄆㄇ", size: l == .symbols ? 15 : 13)
-            case .candidate, .clear, .undoClear: break
+            case .candidate, .clear, .undoClear, .paste: break
             }
             if cap === globeKey { cap.setPlain("🌐", size: 18) }
         }
@@ -362,7 +375,23 @@ final class KeyboardView: UIView {
         // the other key keeps its place (hidden), so ↶ stays under the finger
         clearBefore.isHidden = !clearKeysShown || (undo && logic.clearedAfter)
         clearAfter.isHidden = !clearKeysShown || (undo && !logic.clearedAfter)
+        clipKey.isHidden = !clearKeysShown
+        if !clearKeysShown { clipPanel.isHidden = true }
     }
+
+    @objc private func clipTap() {
+        UIDevice.current.playInputClick()
+        if clipPanel.isHidden {
+            clipPanel.isHidden = false
+            bringSubviewToFront(clipPanel)
+            clipPanel.reload()
+        } else {
+            clipPanel.isHidden = true
+        }
+    }
+
+    /// Back to the keys, e.g. when the keyboard appears again.
+    func closeClipPanel() { clipPanel.isHidden = true }
 
     @objc private func clearTap(_ sender: UIButton) {
         UIDevice.current.playInputClick()
@@ -372,11 +401,14 @@ final class KeyboardView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let w = bounds.width
-        let clearW = clearKeysShown ? Self.clearKeyWidth * 2 + 1 : 0
+        let clearW = clearKeysShown ? Self.clearKeyWidth * 2 + Self.clipKeyWidth + 2 : 0
         bar.frame = CGRect(x: 0, y: 0, width: w, height: Self.barHeight)
         hint.frame = CGRect(x: 12, y: 0, width: w - 24 - clearW, height: Self.barHeight)
-        clearAfter.frame = CGRect(x: w - Self.clearKeyWidth, y: 0, width: Self.clearKeyWidth, height: Self.barHeight)
-        clearBefore.frame = CGRect(x: w - Self.clearKeyWidth * 2 - 1, y: 0, width: Self.clearKeyWidth, height: Self.barHeight)
+        clipKey.frame = CGRect(x: w - Self.clipKeyWidth, y: 0, width: Self.clipKeyWidth, height: Self.barHeight)
+        let clearEnd = w - Self.clipKeyWidth - 1
+        clearAfter.frame = CGRect(x: clearEnd - Self.clearKeyWidth, y: 0, width: Self.clearKeyWidth, height: Self.barHeight)
+        clearBefore.frame = CGRect(x: clearEnd - Self.clearKeyWidth * 2 - 1, y: 0, width: Self.clearKeyWidth, height: Self.barHeight)
+        clipPanel.frame = CGRect(x: 0, y: Self.barHeight, width: w, height: max(0, bounds.height - Self.barHeight))
         let size = barStack.systemLayoutSizeFitting(CGSize(width: 0, height: Self.barHeight))
         barStack.frame = CGRect(x: 6, y: 0, width: max(size.width, 1), height: Self.barHeight)
         bar.contentSize = CGSize(width: size.width + 12, height: Self.barHeight)
