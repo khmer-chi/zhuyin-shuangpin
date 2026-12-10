@@ -78,4 +78,23 @@ platform :android do
       skip_upload_changelogs: false,
     )
   end
+
+  desc "Upload the zh-TW store listing text only (title, short and full description)"
+  lane :listing do |options|
+    key = File.expand_path("../secrets/play-release-sa.json", __dir__)
+    # without a release to attach to, supply stops at "Could not find release for version code"
+    code = google_play_track_version_codes(json_key: key, package_name: "im.taiwan.zhuyin", track: "alpha").max
+    upload_to_play_store(
+      json_key: key,
+      package_name: "im.taiwan.zhuyin",
+      track: "alpha",
+      version_code: code,
+      validate_only: options[:dry] ? true : false,
+      skip_upload_apk: true,
+      skip_upload_aab: true,
+      skip_upload_changelogs: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true,
+    )
+  end
 end
