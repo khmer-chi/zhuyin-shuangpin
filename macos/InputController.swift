@@ -3,8 +3,6 @@ import InputMethodKit
 
 /// Top-row digit keys by key code (Shift changes the characters, not the key code).
 private let digitKeys: [UInt16: Int] = [29: 0, 18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9]
-/// Key codes of 1–9: the candidate window's selection keys (its labels).
-private let selectionKeyCodes: [NSNumber] = [18, 19, 20, 21, 23, 22, 26, 28, 25].map { NSNumber(value: $0) }
 private let noRange = NSRange(location: NSNotFound, length: NSNotFound)
 private let fullWidth: [Character: String] = [
     ",": "，", ".": "。", "?": "？", "!": "！", ":": "：", ";": "；", "(": "（", ")": "）",
@@ -506,7 +504,6 @@ class ZSPInputController: IMKInputController {
             expanded = false
             candidatesWindow.hide()
         } else {
-            candidatesWindow.setSelectionKeys(selectionKeyCodes)
             candidatesWindow.update()
             candidatesWindow.show()
             // closed: no highlight, so ← → visibly move the word, not a candidate
