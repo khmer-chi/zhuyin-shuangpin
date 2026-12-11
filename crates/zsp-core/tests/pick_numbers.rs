@@ -51,3 +51,22 @@ fn a_learned_place_name_comes_at_the_last_initial() {
     assert_eq!(s.candidates(&e, 9)[0], "新北市");
     assert_eq!(s.select(&mut e, 0).as_deref(), Some("新北市"));
 }
+
+#[test]
+fn a_learned_place_name_comes_after_its_first_syllables() {
+    let Some(mut e) = real_engine() else { return };
+    let syls: Vec<Syllable> = ["ㄊㄞ", "ㄓㄨㄥ", "ㄕ"].iter().map(|z| Syllable { zhuyin: z.to_string(), tone: None }).collect();
+    e.learn("臺中市", &syls);
+    let mut s = Session::new();
+    for k in "tlvs".chars() { s.input(&e, k); } // 臺中
+    let c = s.candidates(&e, 9);
+    assert_eq!(c[1], "臺中市", "{c:?}");
+    assert_eq!(s.candidate_kinds(&e, 9)[1], b'l');
+    // the typed words still come first, and the rest is unchanged
+    assert_ne!(c[0], "臺中市");
+    assert_eq!(s.select(&mut e, 1).as_deref(), Some("臺中市"));
+    // one syllable typed is not enough
+    let mut s = Session::new();
+    for k in "tl".chars() { s.input(&e, k); }
+    assert!(!s.candidates(&e, 9).contains(&"臺中市".to_string()));
+}
