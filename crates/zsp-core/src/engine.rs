@@ -185,6 +185,17 @@ impl Engine {
             for c in group.iter_mut().filter(|c| c.learned > 0) {
                 c.score = c.score.max(rival + learn_boost(c.learned));
             }
+            // Learned words rank by how often they were picked (是 picked 2 times stays
+            // below 事 picked 10 times), and the best of them keeps its place.
+            let best = group.iter().filter(|c| c.learned > 0).map(|c| c.score).fold(f64::NEG_INFINITY, f64::max);
+            let most = group.iter().map(|c| c.learned).max().unwrap_or(0);
+            if most > 0 {
+                for c in group.iter_mut().filter(|c| c.learned > 0) {
+                    let by_picks = LEARN_PER_PICK * ((c.learned as f64).ln() - (most as f64).ln());
+                    // equal picks: the word that scored higher stays ahead
+                    c.score = best + by_picks - 1e-3 * (best - c.score).min(1.0);
+                }
+            }
             if let Some(lm) = &self.lm {
                 for c in group.iter_mut() {
                     c.lm = lm.id(&c.word);
@@ -422,6 +433,23 @@ mod tests {
         // ㄓㄨㄥ alone is 中; with 4th tone it should prefer 重
         assert_eq!(sentence(&e, "5c"), "中");
         assert_eq!(sentence(&e, "5c4"), "重");
+    }
+
+    #[test]
+    fn learned_characters_rank_by_picks() {
+        let mut e = engine();
+        let syls = e.scheme.parse("5c").unwrap();
+        let words: Vec<String> = e.candidates(&syls, 9).into_iter().map(|c| c.word).collect();
+        let (a, b) = (words[0].clone(), words[1].clone());
+        e.learn(&a, &syls);
+        for _ in 0..5 {
+            e.learn(&b, &syls);
+        }
+        assert_eq!(e.candidates(&syls, 2).iter().map(|c| c.word.as_str()).collect::<Vec<_>>(), [b.as_str(), a.as_str()]);
+        for _ in 0..10 {
+            e.learn(&a, &syls);
+        }
+        assert_eq!(e.candidates(&syls, 1)[0].word, a);
     }
 
     #[test]
