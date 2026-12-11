@@ -12,7 +12,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.6"
-    CURRENT_PROJECT_VERSION: "1"
+    CURRENT_PROJECT_VERSION: "2"
     CODE_SIGN_STYLE: Automatic
     # Apple Developer team (App IDs im.taiwan.zhuyin[.keyboard] and group.im.taiwan.zhuyin are registered there).
     DEVELOPMENT_TEAM: "2JNWA862PG"
