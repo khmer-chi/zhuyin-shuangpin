@@ -23,6 +23,19 @@ pub const SYMBOL_KEY: char = '`';
 /// A chosen word: (first syllable, syllables covered, word, picked by the user).
 /// Words accepted with the sentence candidate are chosen but not learned.
 type Pin = (usize, usize, String, bool);
+/// A learned word that finishes a dangling first key: (first syllable, word, its syllables).
+type Completion = (usize, String, Vec<String>);
+/// At most this many learned words are offered for a dangling first key.
+const MAX_COMPLETIONS: usize = 3;
+
+/// Where a candidate comes from.
+enum Slot {
+    Completion(Completion),
+    /// the first base candidate plus a question mark
+    Question,
+    /// a candidate of `base_candidates`
+    Base(usize),
+}
 
 /// The pins as the engine takes them.
 fn engine_pins<'a>(pins: impl IntoIterator<Item = &'a Pin>) -> Vec<(usize, usize, String)> {
@@ -291,9 +304,99 @@ impl Session {
         (out.len() > 1).then_some(out)
     }
 
-    /// Candidates for the focused position: the sentence from the focus on (if it is
-    /// longer than one word), then the words at the focus.
+    /// Candidates for the focused position: learned words that finish the dangling first
+    /// key, the sentence from the focus on (if it is longer than one word), the sentence
+    /// with a question mark when it ends in 嗎 or 呢, then the words at the focus.
     pub fn candidates(&self, engine: &Engine, limit: usize) -> Vec<String> {
+        let base = self.base_candidates(engine, limit);
+        let (comps, question) = self.extras(engine, base.first().map(String::as_str));
+        let mut list: Vec<String> = comps.into_iter().map(|c| c.1).collect();
+        let mut rest = base.into_iter();
+        if let Some(first) = rest.next() {
+            if question {
+                list.push(first.clone());
+                list.push(format!("{first}？"));
+            } else {
+                list.push(first);
+            }
+        }
+        list.extend(rest);
+        list.truncate(limit);
+        list
+    }
+
+    /// Learned words that finish a dangling first key (start, word, syllables), and
+    /// whether the first base candidate is offered again with a question mark.
+    fn extras(&self, engine: &Engine, first: Option<&str>) -> (Vec<Completion>, bool) {
+        if self.symbols.is_some() {
+            return (Vec::new(), false);
+        }
+        let (syls, pending) = self.parse(engine);
+        let (f, span) = self.focus_span(&syls);
+        let Some(k) = pending else {
+            return (Vec::new(), first.is_some_and(|w| self.question_fits(engine, &syls, w)));
+        };
+        if span.is_empty() || f + span.len() != syls.len() {
+            return (Vec::new(), false);
+        }
+        // learned words whose last syllable starts with the dangling key and whose other
+        // syllables are the last ones typed: 新北 + ㄕ → 新北市
+        let typed = zhuyin_keys(&syls);
+        let mut found: Vec<(usize, u32, Completion)> = Vec::new();
+        for (word, keys, count) in engine.user.entries() {
+            let m = keys.len().saturating_sub(1);
+            if m == 0 || m > span.len() || engine.scheme.first_key_of(&keys[m]) != Some(k) {
+                continue;
+            }
+            let start = syls.len() - m;
+            if keys[..m] == typed[start..] {
+                found.push((m, count, (start, word, keys)));
+            }
+        }
+        // the longest match first, then the most picked
+        found.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+        let mut out: Vec<Completion> = Vec::new();
+        for (_, _, c) in found {
+            if !out.iter().any(|o| o.1 == c.1) {
+                out.push(c);
+            }
+        }
+        out.truncate(MAX_COMPLETIONS);
+        (out, false)
+    }
+
+    /// `first` (the first base candidate) ends in a question particle and picking it
+    /// would commit everything.
+    fn question_fits(&self, engine: &Engine, syls: &[Syllable], first: &str) -> bool {
+        if !first.ends_with(['嗎', '呢', '吗']) {
+            return false;
+        }
+        let (f, span) = self.focus_span(syls);
+        let before: usize = self.pins.iter().filter(|p| p.0 < f).map(|p| p.1).sum();
+        if before != f || f + span.len() != syls.len() {
+            return false;
+        }
+        // the sentence covers the span; a single word must too
+        self.sentence(engine, syls).is_some()
+            || self.focus_candidates(engine, syls, 1).first().is_some_and(|c| c.len == span.len())
+    }
+
+    /// Where candidate `index` comes from.
+    fn locate(&self, engine: &Engine, index: usize) -> Slot {
+        let base = self.base_candidates(engine, 1);
+        let (mut comps, question) = self.extras(engine, base.first().map(String::as_str));
+        if index < comps.len() {
+            return Slot::Completion(comps.swap_remove(index));
+        }
+        let i = index - comps.len();
+        match (question, i) {
+            (true, 1) => Slot::Question,
+            (true, i) if i > 1 => Slot::Base(i - 1),
+            _ => Slot::Base(i),
+        }
+    }
+
+    fn base_candidates(&self, engine: &Engine, limit: usize) -> Vec<String> {
         if self.symbols.is_some() {
             return Vec::new();
         }
@@ -319,7 +422,23 @@ impl Session {
     /// What each of `candidates(engine, limit)` is: b's' the whole sentence (picking it
     /// learns nothing), b'l' a word the user taught, b'w' any other word or symbol.
     pub fn candidate_kinds(&self, engine: &Engine, limit: usize) -> Vec<u8> {
-        let list = self.candidates(engine, limit);
+        let base = self.base_candidates(engine, limit);
+        let (comps, question) = self.extras(engine, base.first().map(String::as_str));
+        let mut kinds = vec![b'l'; comps.len()];
+        let mut rest = self.base_kinds(engine, limit).into_iter();
+        if let Some(first) = rest.next() {
+            kinds.push(first);
+            if question {
+                kinds.push(b'w');
+            }
+        }
+        kinds.extend(rest);
+        kinds.truncate(limit);
+        kinds
+    }
+
+    fn base_kinds(&self, engine: &Engine, limit: usize) -> Vec<u8> {
+        let list = self.base_candidates(engine, limit);
         if self.symbols.is_some() || list.is_empty() {
             return vec![b'w'; list.len()];
         }
@@ -390,6 +509,24 @@ impl Session {
         if self.symbols.is_some() {
             return None;
         }
+        match self.locate(engine, index) {
+            Slot::Base(i) => self.select_base(engine, i),
+            Slot::Question => self.select_base(engine, 0).map(|t| t + "？"),
+            Slot::Completion((start, word, keys)) => {
+                // type the rest of the last syllable, then take the word and commit
+                let last = keys.last()?;
+                let rest = engine.scheme.keys_for(last)?;
+                self.keys.pop();
+                self.keys.push_str(&rest);
+                let (syls, _) = self.parse(engine);
+                self.pins.retain(|p| p.0 + p.1 <= start);
+                self.pins.push((start, keys.len(), word, true));
+                Some(self.finish(engine, &syls))
+            }
+        }
+    }
+
+    fn select_base(&mut self, engine: &mut Engine, index: usize) -> Option<String> {
         let (syls, pending) = self.parse(engine);
         let (f, span) = self.focus_span(&syls);
         if span.is_empty() {
@@ -444,6 +581,17 @@ impl Session {
         if self.symbols.is_some() {
             return false;
         }
+        match self.locate(engine, index) {
+            Slot::Base(i) => self.forget_base(engine, i),
+            Slot::Question => false,
+            Slot::Completion((_, word, keys)) => {
+                let syls: Vec<Syllable> = keys.into_iter().map(|zhuyin| Syllable { zhuyin, tone: None }).collect();
+                engine.forget(&word, &syls)
+            }
+        }
+    }
+
+    fn forget_base(&mut self, engine: &mut Engine, index: usize) -> bool {
         let (syls, _) = self.parse(engine);
         let (f, _) = self.focus_span(&syls);
         let cand = match self.sentence(engine, &syls) {
@@ -596,6 +744,41 @@ mod tests {
         if s.select(e, i).is_none() {
             s.commit(e);
         }
+    }
+
+    #[test]
+    fn a_learned_word_comes_before_its_last_syllable_is_done() {
+        let mut e = engine();
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "nih"); // ㄋㄧ + ㄏ…
+        assert_ne!(s.candidates(&e, 9).first().map(String::as_str), Some("你好"));
+        pick_word(&mut e, "nihk", "你好");
+        type_keys(&mut s, &e, "");
+        assert_eq!(s.candidates(&e, 9)[0], "你好");
+        assert_eq!(s.candidate_kinds(&e, 9)[0], b'l');
+        assert_eq!(s.select(&mut e, 0).as_deref(), Some("你好"));
+        assert!(!s.is_composing());
+        // forgetting it there works too
+        type_keys(&mut s, &e, "nih");
+        assert!(s.forget(&mut e, 0));
+        assert_ne!(s.candidates(&e, 9).first().map(String::as_str), Some("你好"));
+    }
+
+    #[test]
+    fn question_particles_offer_a_question_mark() {
+        let mut e = engine();
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "ma");
+        assert_eq!(&s.candidates(&e, 9)[..2], ["嗎", "嗎？"]);
+        assert_eq!(s.candidate_kinds(&e, 9).len(), s.candidates(&e, 9).len());
+        assert_eq!(s.select(&mut e, 1).as_deref(), Some("嗎？"));
+        type_keys(&mut s, &e, "nihkma");
+        let c = s.candidates(&e, 9);
+        assert_eq!(c[1], format!("{}？", c[0]));
+        assert_eq!(s.select(&mut e, 1), Some(format!("{}？", c[0])));
+        // not offered when picking would leave words still to choose
+        type_keys(&mut s, &e, "nih");
+        assert!(!s.candidates(&e, 9).iter().any(|w| w.ends_with('？')));
     }
 
     #[test]

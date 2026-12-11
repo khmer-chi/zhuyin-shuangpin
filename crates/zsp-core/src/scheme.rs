@@ -390,6 +390,14 @@ impl Scheme {
         self.tone_keys.contains_key(&key)
     }
 
+    /// The first key of a toneless syllable in a two-key scheme (None for 注音 schemes).
+    pub fn first_key_of(&self, zhuyin: &str) -> Option<char> {
+        if self.zhuyin.is_some() {
+            return None;
+        }
+        self.encode.get(zhuyin).map(|c| c.0)
+    }
+
     /// Keys for a toneless syllable, e.g. "ㄓㄨㄥ" → "5c".
     pub fn keys_for(&self, zhuyin: &str) -> Option<String> {
         if let Some(z) = &self.zhuyin {

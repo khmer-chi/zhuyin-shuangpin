@@ -1,7 +1,7 @@
 //! Picking candidate N gives what the list shows at N, with the real dictionary and model
 //! (skipped when data/generated is not built).
 use std::path::Path;
-use zsp_core::{Bigram, Dictionary, Engine, Scheme, Session, UserDict};
+use zsp_core::{Bigram, Dictionary, Engine, Scheme, Session, Syllable, UserDict};
 
 fn real_engine() -> Option<Engine> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/generated");
@@ -38,4 +38,16 @@ fn numbers_pick_what_is_shown() {
     for keys in ["vswf", "womztm", "nihk", "jintmqiqi", "tamf"] {
         check(&mut e, keys);
     }
+}
+
+#[test]
+fn a_learned_place_name_comes_at_the_last_initial() {
+    let Some(mut e) = real_engine() else { return };
+    // learned as a word (picking the whole sentence is not learned)
+    let syls: Vec<Syllable> = ["ㄒㄧㄣ", "ㄅㄟ", "ㄕ"].iter().map(|z| Syllable { zhuyin: z.to_string(), tone: None }).collect();
+    e.learn("新北市", &syls);
+    let mut s = Session::new();
+    for k in "xnbzu".chars() { s.input(&e, k); } // 新北 + ㄕ…
+    assert_eq!(s.candidates(&e, 9)[0], "新北市");
+    assert_eq!(s.select(&mut e, 0).as_deref(), Some("新北市"));
 }
