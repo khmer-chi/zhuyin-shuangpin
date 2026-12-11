@@ -483,7 +483,8 @@ class ZSPInputController: IMKInputController {
         case UInt8(ascii: "l"):
             return word + "•"
         default:
-            return word
+            // the sentence again with ？ or ！: keep its end, where the mark is
+            return word.count > sentenceMaxLength ? "…" + String(word.suffix(sentenceMaxLength - 1)) : word
         }
     }
 

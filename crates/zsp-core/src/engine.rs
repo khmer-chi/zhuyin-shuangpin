@@ -91,7 +91,7 @@ fn boost_learned(cands: &[Candidate], t: &mut [f64]) {
             .filter(|&b| cands[b].learned == 0 && cands[b].len == cands[a].len)
             .map(|b| t[b])
             .fold(f64::NEG_INFINITY, f64::max);
-        t[a] = t[a].max(rival + learn_boost(cands[a].learned));
+        t[a] = t[a].max(rival + learn_boost(cands[a].learned) - cands[a].penalty);
     }
 }
 
@@ -183,17 +183,22 @@ impl Engine {
             let top = group.iter().filter(|c| c.learned == 0).map(|c| c.score).fold(f64::NEG_INFINITY, f64::max);
             let rival = if top.is_finite() { top } else { self.dict_path_score(part) };
             for c in group.iter_mut().filter(|c| c.learned > 0) {
-                c.score = c.score.max(rival + learn_boost(c.learned));
+                // a typed tone that does not match still counts against it
+                c.score = c.score.max(rival + learn_boost(c.learned) - c.penalty);
             }
             // Learned words rank by how often they were picked (是 picked 2 times stays
-            // below 事 picked 10 times), and the best of them keeps its place.
+            // below 事 picked 10 times): the most picked one takes the best place, the
+            // others only move down, never up (a character picked once, like 者, must not
+            // come close to 這 picked a hundred times and win on context), and a typed
+            // tone that does not match still counts against a word.
             let best = group.iter().filter(|c| c.learned > 0).map(|c| c.score).fold(f64::NEG_INFINITY, f64::max);
             let most = group.iter().map(|c| c.learned).max().unwrap_or(0);
             if most > 0 {
                 for c in group.iter_mut().filter(|c| c.learned > 0) {
                     let by_picks = LEARN_PER_PICK * ((c.learned as f64).ln() - (most as f64).ln());
                     // equal picks: the word that scored higher stays ahead
-                    c.score = best + by_picks - 1e-3 * (best - c.score).min(1.0);
+                    let v = best + by_picks - 1e-3 * (best - c.score).min(1.0) - c.penalty;
+                    c.score = if c.learned == most { v.max(c.score) } else { v.min(c.score) };
                 }
             }
             if let Some(lm) = &self.lm {

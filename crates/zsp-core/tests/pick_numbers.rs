@@ -49,8 +49,9 @@ fn a_learned_place_name_comes_at_the_last_initial() {
     e.learn("新北市", &syls);
     let mut s = Session::new();
     for k in "xnbzu".chars() { s.input(&e, k); } // 新北 + ㄕ…
-    assert_eq!(s.candidates(&e, 9)[0], "新北市");
-    assert_eq!(s.select(&mut e, 0).as_deref(), Some("新北市"));
+    let c = s.candidates(&e, 9);
+    assert_eq!(c[1], "新北市", "{c:?}"); // after the first candidate, which never moves
+    assert_eq!(s.select(&mut e, 1).as_deref(), Some("新北市"));
 }
 
 #[test]

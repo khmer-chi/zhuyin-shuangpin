@@ -618,7 +618,8 @@ final class KeyboardView: UIView, UIInputViewAudioFeedback {
             cfg.contentInsets.trailing = 16
         }
         let b = UIButton(configuration: cfg)
-        if i == 0 && !inGrid {
+        // every candidate, not only the first: the sentence with ？ or ！ after it is as long
+        if !inGrid {
             b.widthAnchor.constraint(lessThanOrEqualToConstant: max(bounds.width, 320) * 0.6).isActive = true
         }
         b.tag = i

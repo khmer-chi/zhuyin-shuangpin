@@ -872,12 +872,10 @@ class ZhuyinImeService : InputMethodService() {
             ellipsize = android.text.TextUtils.TruncateAt.START
         } else {
             setPadding((12 * dp).toInt(), (4 * dp).toInt(), (12 * dp).toInt(), (4 * dp).toInt())
-            // a long sentence (the first candidate) keeps the other words in view: its
-            // beginning gives way, the end just typed stays
-            if (i == 0) {
-                maxWidth = (resources.displayMetrics.widthPixels * 0.6).toInt()
-                ellipsize = android.text.TextUtils.TruncateAt.START
-            }
+            // a long sentence (the first candidate, and the same with ？ or ！ after it)
+            // keeps the other words in view: its beginning gives way, the end just typed stays
+            maxWidth = (resources.displayMetrics.widthPixels * 0.6).toInt()
+            ellipsize = android.text.TextUtils.TruncateAt.START
         }
         setOnClickListener {
             tap(it)

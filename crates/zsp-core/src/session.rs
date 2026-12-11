@@ -26,18 +26,17 @@ type Pin = (usize, usize, String, bool);
 /// A learned word that goes on from what was typed: (first syllable, word, its syllables).
 type Completion = (usize, String, Vec<String>);
 /// At most this many learned words are offered to go on from what was typed.
-const MAX_COMPLETIONS: usize = 3;
+const MAX_COMPLETIONS: usize = 1;
 /// Only words picked this many times are offered to go on from what was typed.
 const MIN_PICKS_TO_GO_ON: u32 = 2;
 
 /// Candidates offered besides the base ones.
 #[derive(Default)]
 struct Extras {
-    /// learned words finishing a dangling first key, before everything
-    front: Vec<Completion>,
     /// ？ or ！ after the first candidate
     mark: Option<char>,
-    /// learned words going on from what was typed, after the first candidate (and mark)
+    /// learned words going on from what was typed (or finishing a dangling first key),
+    /// after the first candidate and the mark: the first candidate never moves
     after: Vec<Completion>,
 }
 
@@ -324,7 +323,7 @@ impl Session {
     pub fn candidates(&self, engine: &Engine, limit: usize) -> Vec<String> {
         let base = self.base_candidates(engine, limit);
         let x = self.extras(engine, base.first().map(String::as_str));
-        let mut list: Vec<String> = x.front.into_iter().map(|c| c.1).collect();
+        let mut list: Vec<String> = Vec::new();
         let mut rest = base.into_iter();
         if let Some(first) = rest.next() {
             if let Some(m) = x.mark {
@@ -351,18 +350,16 @@ impl Session {
         if span.is_empty() || f + span.len() != syls.len() {
             return x;
         }
-        match pending {
-            // 新北 + ㄕ → 新北市
-            Some(k) => x.front = self.continuations(engine, &syls, Some(k), 1),
-            // 台中 → 台中市
-            None => {
-                x.mark = first.and_then(|w| self.closing_mark(engine, &syls, w));
-                // not while the user is fixing an earlier word with ← →
-                if !self.navigated {
-                    x.after = self.continuations(engine, &syls, None, 2);
-                }
-                x.after.retain(|c| Some(c.1.as_str()) != first);
-            }
+        if pending.is_none() {
+            x.mark = first.and_then(|w| self.closing_mark(engine, &syls, w));
+        }
+        // not while the user is fixing an earlier word with ← →
+        if !self.navigated {
+            // 新北 + ㄕ → 新北市 (one syllable typed is enough: 你 + ㄏ → 你好);
+            // 台中 → 台中市 (two at least, or every word would offer one)
+            let min_typed = if pending.is_some() { 1 } else { 2 };
+            x.after = self.continuations(engine, &syls, pending, min_typed);
+            x.after.retain(|c| Some(c.1.as_str()) != first);
         }
         x
     }
@@ -392,12 +389,31 @@ impl Session {
         found.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2 .2.len().cmp(&b.2 .2.len())));
         let mut out: Vec<Completion> = Vec::new();
         for (_, _, c) in found {
-            if !out.iter().any(|o| o.1 == c.1) {
+            if out.len() == MAX_COMPLETIONS {
+                break;
+            }
+            // only what picking it can type (a word learned with another scheme may not be)
+            if !out.iter().any(|o| o.1 == c.1) && self.completion_keys(engine, &c).is_some() {
                 out.push(c);
             }
         }
-        out.truncate(MAX_COMPLETIONS);
         out
+    }
+
+    /// The keys that type all of a completion's syllables, if parsing them gives exactly
+    /// those (注音 runs ㄒㄧ + ㄢ together as ㄒㄧㄢ: such a word is not offered).
+    fn completion_keys(&self, engine: &Engine, c: &Completion) -> Option<String> {
+        let (start, _, keys) = c;
+        let (syls, pending) = self.parse(engine);
+        let rest: String = keys.get(syls.len() - start..)?.iter().map(|z| engine.scheme.keys_for(z)).collect::<Option<_>>()?;
+        let mut typed = self.keys.clone();
+        if pending.is_some() {
+            typed.pop();
+        }
+        typed.push_str(&rest);
+        let (got, dangling) = parse_partial(engine, &typed)?;
+        let want = syls[..*start].iter().map(|s| s.zhuyin.as_str()).chain(keys.iter().map(String::as_str));
+        (dangling.is_none() && got.len() == start + keys.len() && got.iter().map(|s| s.zhuyin.as_str()).eq(want)).then_some(typed)
     }
 
     /// ？ when `first` (the first base candidate) ends in a question particle, ！ when it
@@ -423,10 +439,7 @@ impl Session {
     fn locate(&self, engine: &Engine, index: usize) -> Slot {
         let base = self.base_candidates(engine, 1);
         let mut x = self.extras(engine, base.first().map(String::as_str));
-        if index < x.front.len() {
-            return Slot::Completion(x.front.swap_remove(index));
-        }
-        let i = index - x.front.len();
+        let i = index;
         if i == 0 || base.is_empty() {
             return Slot::Base(i);
         }
@@ -471,7 +484,7 @@ impl Session {
     pub fn candidate_kinds(&self, engine: &Engine, limit: usize) -> Vec<u8> {
         let base = self.base_candidates(engine, limit);
         let x = self.extras(engine, base.first().map(String::as_str));
-        let mut kinds = vec![b'l'; x.front.len()];
+        let mut kinds: Vec<u8> = Vec::new();
         let mut rest = self.base_kinds(engine, limit).into_iter();
         if let Some(first) = rest.next() {
             kinds.push(first);
@@ -565,12 +578,7 @@ impl Session {
             }),
             Slot::Completion((start, word, keys)) => {
                 // type the rest of the word, then take it and commit
-                let (syls, pending) = self.parse(engine);
-                let rest: String = keys[syls.len() - start..].iter().map(|z| engine.scheme.keys_for(z)).collect::<Option<_>>()?;
-                if pending.is_some() {
-                    self.keys.pop();
-                }
-                self.keys.push_str(&rest);
+                self.keys = self.completion_keys(engine, &(start, word.clone(), keys.clone()))?;
                 let (syls, _) = self.parse(engine);
                 self.pins.retain(|p| p.0 + p.1 <= start);
                 self.pins.push((start, keys.len(), word, true));
@@ -809,14 +817,43 @@ mod tests {
         // once is not enough: it may be two picks merged
         assert_ne!(s.candidates(&e, 9).first().map(String::as_str), Some("你好"));
         pick_word(&mut e, "nihk", "你好");
-        assert_eq!(s.candidates(&e, 9)[0], "你好");
-        assert_eq!(s.candidate_kinds(&e, 9)[0], b'l');
-        assert_eq!(s.select(&mut e, 0).as_deref(), Some("你好"));
+        // after the first candidate, which stays where it was
+        let c = s.candidates(&e, 9);
+        assert_eq!(c[1], "你好", "{c:?}");
+        assert_ne!(c[0], "你好");
+        assert_eq!(s.candidate_kinds(&e, 9)[1], b'l');
+        assert_eq!(s.select(&mut e, 1).as_deref(), Some("你好"));
         assert!(!s.is_composing());
         // forgetting it there works too
         type_keys(&mut s, &e, "nih");
-        assert!(s.forget(&mut e, 0));
-        assert_ne!(s.candidates(&e, 9).first().map(String::as_str), Some("你好"));
+        assert!(s.forget(&mut e, 1));
+        assert!(!s.candidates(&e, 9).contains(&"你好".to_string()));
+    }
+
+    #[test]
+    fn only_completions_that_can_be_typed_are_offered() {
+        let syl = |z: &[&str]| z.iter().map(|z| Syllable { zhuyin: z.to_string(), tone: None }).collect::<Vec<_>>();
+        // 注音 runs ㄒㄧ + ㄢ together: 我西安 can't be typed after 我西, so it isn't offered
+        let (scheme, _) = Scheme::compile(&crate::preset("zhuyin").unwrap());
+        let mut e = Engine::new(scheme, Dictionary::from_tsv(crate::SAMPLE_DICT_TSV).unwrap(), UserDict::default());
+        for _ in 0..2 {
+            e.learn("我西安", &syl(&["ㄨㄛ", "ㄒㄧ", "ㄢ"]));
+        }
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "jivu");
+        assert!(!s.candidates(&e, 9).contains(&"我西安".to_string()));
+        for i in 0..s.candidates(&e, 9).len() {
+            let mut t = s.clone();
+            t.select(&mut e, i); // and nothing panics
+        }
+        // ㄌㄛ has no keys in 自然碼: 你好咯 (learned elsewhere) isn't offered either
+        let mut e = engine();
+        for _ in 0..2 {
+            e.learn("你好咯", &syl(&["ㄋㄧ", "ㄏㄠ", "ㄌㄛ"]));
+        }
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "nihk");
+        assert!(!s.candidates(&e, 9).contains(&"你好咯".to_string()));
     }
 
     #[test]
