@@ -27,6 +27,8 @@ type Pin = (usize, usize, String, bool);
 type Completion = (usize, String, Vec<String>);
 /// At most this many learned words are offered to go on from what was typed.
 const MAX_COMPLETIONS: usize = 3;
+/// Only words picked this many times are offered to go on from what was typed.
+const MIN_PICKS_TO_GO_ON: u32 = 2;
 
 /// Candidates offered besides the base ones.
 #[derive(Default)]
@@ -355,7 +357,10 @@ impl Session {
             // 台中 → 台中市
             None => {
                 x.mark = first.and_then(|w| self.closing_mark(engine, &syls, w));
-                x.after = self.continuations(engine, &syls, None, 2);
+                // not while the user is fixing an earlier word with ← →
+                if !self.navigated {
+                    x.after = self.continuations(engine, &syls, None, 2);
+                }
                 x.after.retain(|c| Some(c.1.as_str()) != first);
             }
         }
@@ -369,7 +374,9 @@ impl Session {
         let (_, span) = self.focus_span(syls);
         let typed = zhuyin_keys(syls);
         let mut found: Vec<(usize, u32, Completion)> = Vec::new();
-        for (word, keys, count) in engine.user.entries() {
+        // a word picked once is often two picks that were merged (我們 + 藥用什麼), not a
+        // word the user means to type again
+        for (word, keys, count) in engine.user.entries().into_iter().filter(|e| e.2 >= MIN_PICKS_TO_GO_ON) {
             for m in min_typed..keys.len().min(span.len() + 1) {
                 if let Some(k) = pending {
                     if engine.scheme.first_key_of(&keys[m]) != Some(k) {
@@ -799,7 +806,9 @@ mod tests {
         type_keys(&mut s, &e, "nih"); // ㄋㄧ + ㄏ…
         assert_ne!(s.candidates(&e, 9).first().map(String::as_str), Some("你好"));
         pick_word(&mut e, "nihk", "你好");
-        type_keys(&mut s, &e, "");
+        // once is not enough: it may be two picks merged
+        assert_ne!(s.candidates(&e, 9).first().map(String::as_str), Some("你好"));
+        pick_word(&mut e, "nihk", "你好");
         assert_eq!(s.candidates(&e, 9)[0], "你好");
         assert_eq!(s.candidate_kinds(&e, 9)[0], b'l');
         assert_eq!(s.select(&mut e, 0).as_deref(), Some("你好"));

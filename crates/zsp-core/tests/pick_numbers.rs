@@ -46,6 +46,7 @@ fn a_learned_place_name_comes_at_the_last_initial() {
     // learned as a word (picking the whole sentence is not learned)
     let syls: Vec<Syllable> = ["ㄒㄧㄣ", "ㄅㄟ", "ㄕ"].iter().map(|z| Syllable { zhuyin: z.to_string(), tone: None }).collect();
     e.learn("新北市", &syls);
+    e.learn("新北市", &syls);
     let mut s = Session::new();
     for k in "xnbzu".chars() { s.input(&e, k); } // 新北 + ㄕ…
     assert_eq!(s.candidates(&e, 9)[0], "新北市");
@@ -56,6 +57,7 @@ fn a_learned_place_name_comes_at_the_last_initial() {
 fn a_learned_place_name_comes_after_its_first_syllables() {
     let Some(mut e) = real_engine() else { return };
     let syls: Vec<Syllable> = ["ㄊㄞ", "ㄓㄨㄥ", "ㄕ"].iter().map(|z| Syllable { zhuyin: z.to_string(), tone: None }).collect();
+    e.learn("臺中市", &syls);
     e.learn("臺中市", &syls);
     let mut s = Session::new();
     for k in "tlvs".chars() { s.input(&e, k); } // 臺中
