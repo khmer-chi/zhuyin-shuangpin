@@ -52,11 +52,12 @@ enum Slot {
 }
 
 /// The words of `before` (how `old` read) that are still there when only `new` is left,
-/// the last one cut short if need be. None when nothing but a tone was deleted: the word
-/// it belongs to can still be the same.
+/// the last one cut short if need be. When nothing but a tone (or a dangling key) was
+/// deleted, only the word that tone belongs to is chosen again: it can still be the same.
 fn words_left(old: &[Syllable], before: &[Word], new: &[Syllable]) -> Vec<Word> {
     if new.len() >= old.len() && new.iter().zip(old).all(|(a, b)| a.zhuyin == b.zhuyin) {
-        return Vec::new();
+        let same = new.iter().zip(old).take_while(|(a, b)| a.tone == b.tone).count();
+        return before.iter().filter(|w| w.0 + w.1 <= same).cloned().collect();
     }
     let same = new
         .iter()
@@ -254,9 +255,12 @@ impl Session {
             let words = words.collect();
             (syls, words)
         });
+        let (last, _) = self.parse(engine);
         self.keys.pop();
         let (syls, _) = self.parse(engine);
-        self.pins.retain(|p| p.0 + p.1 <= syls.len());
+        // a pick goes when its syllables do, also when one only got shorter (注音: ㄒㄧㄢ → ㄒㄧ)
+        let same = syls.iter().zip(&last).take_while(|(a, b)| a.zhuyin == b.zhuyin).count();
+        self.pins.retain(|p| p.0 + p.1 <= same);
         self.kept = words_left(&old, &words, &syls);
         self.before = Some((old, words));
         self.focus = None;
@@ -1164,6 +1168,56 @@ mod tests {
         }
         assert_eq!(s.conversion(&e), "麒");
         assert_eq!(s.commit(&mut e), "麒");
+        assert!(e.user.entries().is_empty());
+    }
+
+    #[test]
+    fn deleting_a_tone_leaves_the_words_before_it() {
+        let old: Vec<Syllable> = [("ㄨㄛ", 3), ("ㄕ", 4), ("ㄓㄜ", 4)]
+            .iter()
+            .map(|(z, t)| Syllable { zhuyin: z.to_string(), tone: Some(*t) })
+            .collect();
+        let mut new = old.clone();
+        new[2].tone = None;
+        let words: Vec<Word> = ["我", "是", "這"].iter().enumerate().map(|(i, w)| (i, 1, w.to_string())).collect();
+        assert_eq!(words_left(&old, &words, &new), words[..2]);
+        // a dangling key deleted: nothing changes
+        assert_eq!(words_left(&old, &words, &old), words);
+    }
+
+    #[test]
+    fn kept_characters_survive_a_pick_and_another_deletion() {
+        let mut e = qilin();
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "vsqiln");
+        s.backspace(&e); // 中麒 + ㄌ
+        assert_eq!(s.conversion(&e), "中麒");
+        s.move_focus(&e, -1);
+        while s.focus != Some(0) {
+            s.move_focus(&e, -1);
+        }
+        let i = s.candidates(&e, 9).iter().position(|w| w == "鐘").unwrap();
+        s.select(&mut e, i);
+        assert_eq!(s.conversion(&e), "鐘麒");
+        s.backspace(&e); // ㄌ
+        assert_eq!(s.conversion(&e), "鐘麒");
+    }
+
+    #[test]
+    fn a_pick_goes_when_its_syllable_gets_shorter() {
+        let (scheme, _) = Scheme::compile(&crate::preset("zhuyin").unwrap());
+        let dict = Dictionary::from_tsv("見\tㄒㄧㄢˋ\t5\n線\tㄒㄧㄢˋ\t50\n西\tㄒㄧ\t50\n我\tㄨㄛˇ\t50\n").unwrap();
+        let mut e = Engine::new(scheme, dict, UserDict::default());
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "ji3vu0"); // ㄨㄛˇ ㄒㄧㄢ
+        s.move_focus(&e, -1);
+        s.move_focus(&e, 1);
+        let i = s.candidates(&e, 9).iter().position(|w| w == "見").unwrap();
+        s.select(&mut e, i);
+        assert_eq!(s.conversion(&e), "我見");
+        s.backspace(&e);
+        assert_eq!(s.conversion(&e), "我西");
+        s.commit(&mut e);
         assert!(e.user.entries().is_empty());
     }
 
