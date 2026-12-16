@@ -90,8 +90,8 @@ python3 -I tools/eval_errors.py data/generated/dict.tsv eval.out              # 
 cd ios
 xcodebuild -project ZhuyinShuangpin.xcodeproj -scheme ZhuyinApp -configuration Release \
   -destination 'generic/platform=iOS' -archivePath build/ZhuyinShuangpin.xcarchive -allowProvisioningUpdates archive
-xcodebuild -exportArchive -archivePath build/ZhuyinShuangpin.xcarchive -exportOptionsPlist build/export.plist \
-  -exportPath build/export -allowProvisioningUpdates   # method app-store-connect、destination upload、自動遞增 build 號
+xcodebuild -exportArchive -archivePath build/ZhuyinShuangpin.xcarchive -exportOptionsPlist export.plist \
+  -exportPath build/export -allowProvisioningUpdates   # method app-store-connect、destination upload、固定私人 team；build 號在 project.yml 自己加
 ```
 
 用 Xcode 裡登入的帳號持有人身分簽名（「App 管理」權限的 API 金鑰不能用雲端發佈憑證）。App Store Connect 上的 App：注音雙拼（SKU zhuyin-shuangpin-ios，主要語言繁體中文）。

@@ -262,6 +262,9 @@ impl Session {
         let same = syls.iter().zip(&last).take_while(|(a, b)| a.zhuyin == b.zhuyin).count();
         self.pins.retain(|p| p.0 + p.1 <= same);
         self.kept = words_left(&old, &words, &syls);
+        // not the user's own picks: picking the first candidate must still undo those
+        let pins = &self.pins;
+        self.kept.retain(|k| pins.iter().all(|p| p.0 + p.1 <= k.0 || k.0 + k.1 <= p.0));
         self.before = Some((old, words));
         self.focus = None;
         self.navigated = false;
@@ -1219,6 +1222,21 @@ mod tests {
         assert_eq!(s.conversion(&e), "我西");
         s.commit(&mut e);
         assert!(e.user.entries().is_empty());
+    }
+
+    #[test]
+    fn a_wrong_pick_can_still_be_undone_after_deleting() {
+        let mut e = qilin();
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "vswf");
+        let i = s.candidates(&e, 9).iter().position(|w| w == "鐘").unwrap();
+        s.select(&mut e, i);
+        s.backspace(&e);
+        s.backspace(&e);
+        assert_eq!(s.conversion(&e), "鐘");
+        s.move_focus(&e, -1);
+        assert_eq!(s.candidates(&e, 9)[0], "中");
+        assert_eq!(s.select(&mut e, 0).as_deref(), Some("中"));
     }
 
     #[test]
