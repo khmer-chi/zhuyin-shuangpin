@@ -25,6 +25,9 @@ pub const SYMBOL_KEY: char = '`';
 type Pin = (usize, usize, String, bool);
 /// A word in the sentence: (first syllable, syllables covered, word).
 type Word = (usize, usize, String);
+/// Characters left when the end of their word was deleted: (first syllable, characters,
+/// the syllable deleted right after them).
+type Fixed = (usize, Vec<char>, Syllable);
 /// A learned word that goes on from what was typed: (first syllable, word, its syllables).
 type Completion = (usize, String, Vec<String>);
 /// At most this many learned words are offered to go on from what was typed.
@@ -76,6 +79,24 @@ fn words_left(old: &[Syllable], before: &[Word], new: &[Syllable]) -> Vec<Word> 
     out
 }
 
+/// The characters left of the last word in `before` when its end, and nothing else, was
+/// deleted down to `left` syllables.
+fn cut_word(old: &[Syllable], before: &[Word], left: usize) -> Option<Fixed> {
+    let (start, len, word) = before.last()?;
+    if !(*start < left && left < start + len) || start + len != old.len() || word.chars().count() != *len {
+        return None;
+    }
+    Some((*start, word.chars().take(left - start).collect(), old[left].clone()))
+}
+
+/// Typed again after a mistake: the first or the last key is the same.
+fn typed_again(engine: &Engine, a: &Syllable, b: &Syllable) -> bool {
+    match (engine.scheme.keys_for(&a.zhuyin), engine.scheme.keys_for(&b.zhuyin)) {
+        (Some(a), Some(b)) => a.chars().next() == b.chars().next() || a.chars().last() == b.chars().last(),
+        _ => a.zhuyin == b.zhuyin,
+    }
+}
+
 /// Syllables as Zhuyin with the tone typed, one space between them: ㄓㄨㄥ ㄨㄣˊ.
 fn zhuyin_keys(syls: &[Syllable]) -> Vec<String> {
     syls.iter().map(|s| s.zhuyin.clone()).collect()
@@ -113,6 +134,9 @@ pub struct Session {
     /// 麒. They stand in for the automatic choice until typing goes on: not picks, so
     /// never learned, and a pick over them wins.
     kept: Vec<Word>,
+    /// Of those, the characters of a word cut short stay when typing goes on too, in
+    /// whatever word fits there (see `fixed_now`).
+    fixed: Vec<Fixed>,
     /// what was typed, and how it read, before the first of the deletions in a row
     before: Option<(Vec<Syllable>, Vec<Word>)>,
 }
@@ -153,6 +177,45 @@ impl Session {
         out
     }
 
+    /// The characters that must stay: not when what was deleted after them is typed again
+    /// (that was a typing mistake, not a way to get 麒), nor when the next syllable makes a
+    /// word with them by itself (甜點 without 點, then ㄑㄧ: 天氣), nor with a tone they
+    /// don't have.
+    fn fixed_now(&self, engine: &Engine, syls: &[Syllable]) -> Vec<(usize, char)> {
+        let mut out = Vec::new();
+        if self.fixed.is_empty() {
+            return out;
+        }
+        let free = engine.convert_with(syls, &self.engine_pins(&self.pins), &[]);
+        let joined = |at: usize| {
+            let mut pos = 0;
+            free.iter().any(|c| {
+                pos += c.len;
+                pos - c.len < at && at < pos
+            })
+        };
+        for (start, chars, deleted) in &self.fixed {
+            let end = start + chars.len();
+            if syls.get(end).is_some_and(|s| typed_again(engine, s, deleted)) || joined(end) {
+                continue;
+            }
+            let here = chars.iter().enumerate().map(|(i, &c)| (start + i, c));
+            out.extend(here.filter(|&(p, c)| syls.get(p).is_some_and(|s| s.tone.is_none() || engine.reads(c, s))));
+        }
+        out
+    }
+
+    /// The conversion with these pins and the characters that stay after deleting.
+    fn convert<'a>(
+        &self,
+        engine: &Engine,
+        syls: &[Syllable],
+        pins: impl IntoIterator<Item = &'a Pin>,
+        breaks: &[usize],
+    ) -> Vec<Candidate> {
+        engine.convert_fixed(syls, &self.engine_pins(pins), &self.fixed_now(engine, syls), breaks)
+    }
+
     /// Position the candidates are for; equals the syllable count when only a
     /// dangling first key (or nothing) is left.
     fn focus_at(&self, n: usize) -> usize {
@@ -169,7 +232,7 @@ impl Session {
     /// Best conversion honoring the pins, split at the focus.
     fn segments(&self, engine: &Engine, syls: &[Syllable]) -> Vec<Candidate> {
         let f = self.focus_at(syls.len());
-        engine.convert_with(syls, &self.engine_pins(&self.pins), &[f])
+        self.convert(engine, syls, &self.pins, &[f])
     }
 
     /// The preedit and the focused part of it (UTF-16 start, length): chosen words as
@@ -224,7 +287,8 @@ impl Session {
             return false;
         }
         self.keys = next;
-        // what was deleted may have been a mistake: choose again with what comes now
+        // what was deleted may have been a mistake: choose again with what comes now, but
+        // for the characters in `fixed`
         self.kept.clear();
         self.before = None;
         // typing goes on at the end
@@ -262,6 +326,11 @@ impl Session {
         let same = syls.iter().zip(&last).take_while(|(a, b)| a.zhuyin == b.zhuyin).count();
         self.pins.retain(|p| p.0 + p.1 <= same);
         self.kept = words_left(&old, &words, &syls);
+        self.fixed.retain(|f| f.0 + f.1.len() <= same);
+        if let Some(cut) = cut_word(&old, &words, syls.len()) {
+            self.fixed.retain(|f| f.0 + f.1.len() <= cut.0);
+            self.fixed.push(cut);
+        }
         // not the user's own picks: picking the first candidate must still undo those
         let pins = &self.pins;
         self.kept.retain(|k| pins.iter().all(|p| p.0 + p.1 <= k.0 || k.0 + k.1 <= p.0));
@@ -275,6 +344,7 @@ impl Session {
         self.keys.clear();
         self.pins.clear();
         self.kept.clear();
+        self.fixed.clear();
         self.before = None;
         self.focus = None;
         self.symbols = None;
@@ -341,8 +411,8 @@ impl Session {
     fn focus_candidates(&self, engine: &Engine, syls: &[Syllable], limit: usize) -> Vec<Candidate> {
         let (f, span) = self.focus_span(syls);
         let mut list = engine.candidates(span, limit);
-        let others = self.engine_pins(self.pins.iter().filter(|p| p.0 != f));
-        let auto = engine.convert_with(syls, &others, &[f]).into_iter().scan(0, |pos, c| {
+        let others = self.pins.iter().filter(|p| p.0 != f);
+        let auto = self.convert(engine, syls, others, &[f]).into_iter().scan(0, |pos, c| {
             let start = *pos;
             *pos += c.len;
             Some((start, c))
@@ -367,10 +437,10 @@ impl Session {
     fn sentence(&self, engine: &Engine, syls: &[Syllable]) -> Option<Vec<(usize, Candidate)>> {
         let (f, span) = self.focus_span(syls);
         let end = f + span.len();
-        let others = self.engine_pins(self.pins.iter().filter(|p| p.0 != f));
+        let others = self.pins.iter().filter(|p| p.0 != f);
         let mut pos = 0;
         let mut out = Vec::new();
-        for c in engine.convert_with(syls, &others, &[f]) {
+        for c in self.convert(engine, syls, others, &[f]) {
             let len = c.len;
             if pos >= f && pos + len <= end {
                 out.push((pos, c));
@@ -734,6 +804,7 @@ impl Session {
         let removed = engine.forget(&cand.word, &syls[f..f + cand.len]);
         if removed {
             self.kept.retain(|k| !(k.0 == f && k.2 == cand.word));
+            self.fixed.retain(|x| x.0 + x.1.len() <= f || f + cand.len <= x.0);
             self.before = None;
             self.pins.retain(|p| !(p.0 == f && p.2 == cand.word));
         }
@@ -766,7 +837,7 @@ impl Session {
     }
 
     fn finish(&mut self, engine: &mut Engine, syls: &[Syllable]) -> String {
-        let segs = engine.convert_with(syls, &self.engine_pins(&self.pins), &[]);
+        let segs = self.convert(engine, syls, &self.pins, &[]);
         let text: String = segs.iter().map(|c| c.word.as_str()).collect();
         // Learn the words the user picked that are still chosen now (a wrong pick that
         // was changed again is not learned). Words picked one after another also become
@@ -1240,15 +1311,86 @@ mod tests {
     }
 
     #[test]
-    fn typing_after_deleting_chooses_again() {
-        let e = qilin();
+    fn typing_on_keeps_the_character_of_a_cut_word() {
+        let mut e = qilin();
         let mut s = Session::new();
         type_keys(&mut s, &e, "qiln");
         s.backspace(&e);
         s.backspace(&e);
-        assert_eq!(s.conversion(&e), "麒");
         type_keys(&mut s, &e, "vswf");
-        assert_eq!(s.conversion(&e), "其中文");
+        assert_eq!(s.conversion(&e), "麒中文");
+        // deleting and typing again after it doesn't lose it
+        s.backspace(&e);
+        s.backspace(&e);
+        type_keys(&mut s, &e, "wf");
+        assert_eq!(s.conversion(&e), "麒中文");
+        assert_eq!(s.candidates(&e, 9)[0], "麒中文");
+        assert_eq!(s.commit(&mut e), "麒中文");
+        assert!(e.user.entries().is_empty(), "deleting is not a pick");
+        type_keys(&mut s, &e, "qivswf");
+        assert_eq!(s.conversion(&e), "其中文", "nothing is left over");
+    }
+
+    #[test]
+    fn a_kept_character_takes_its_own_tone_only() {
+        let e = qilin();
+        for (tone, want) in [("2", "麒中文"), ("4", "其中文")] {
+            let mut s = Session::new();
+            type_keys(&mut s, &e, "qiln");
+            s.backspace(&e);
+            s.backspace(&e);
+            type_keys(&mut s, &e, tone);
+            type_keys(&mut s, &e, "vswf");
+            assert_eq!(s.conversion(&e), want);
+        }
+    }
+
+    #[test]
+    fn typing_the_deleted_syllable_again_chooses_again() {
+        let e = qilin();
+        // ㄌㄧㄣ was a mistake for ㄌㄧ (same first key) or ㄅㄧㄣ (same second key)
+        for again in ["li", "bn"] {
+            let mut s = Session::new();
+            type_keys(&mut s, &e, "qiln");
+            s.backspace(&e);
+            s.backspace(&e);
+            type_keys(&mut s, &e, again);
+            assert!(s.conversion(&e).starts_with('其'), "{}", s.conversion(&e));
+        }
+    }
+
+    #[test]
+    fn a_word_made_with_the_next_syllable_chooses_again() {
+        let (scheme, _) = Scheme::compile(&crate::preset("ziranma").unwrap());
+        let dict = "天\tㄊㄧㄢ\t90\n甜\tㄊㄧㄢˊ\t10\n甜點\tㄊㄧㄢˊ ㄉㄧㄢˇ\t900\n天氣\tㄊㄧㄢ ㄑㄧˋ\t900\n氣\tㄑㄧˋ\t90\n中\tㄓㄨㄥ\t90\n";
+        let e = Engine::new(scheme, Dictionary::from_tsv(dict).unwrap(), UserDict::default());
+        for (next, want) in [("qi", "天氣"), ("vs", "甜中")] {
+            let mut s = Session::new();
+            type_keys(&mut s, &e, "tmdm");
+            assert_eq!(s.conversion(&e), "甜點");
+            s.backspace(&e);
+            s.backspace(&e);
+            assert_eq!(s.conversion(&e), "甜");
+            type_keys(&mut s, &e, next);
+            assert_eq!(s.conversion(&e), want);
+        }
+    }
+
+    #[test]
+    fn a_kept_character_can_join_the_next_word() {
+        let (scheme, _) = Scheme::compile(&crate::preset("ziranma").unwrap());
+        let dict = "其\tㄑㄧˊ\t900\n麒\tㄑㄧˊ\t10\n麒麟\tㄑㄧˊ ㄌㄧㄣˊ\t90000\n中\tㄓㄨㄥ\t90\n麒中\tㄑㄧˊ ㄓㄨㄥ\t50\n";
+        let mut e = Engine::new(scheme, Dictionary::from_tsv(dict).unwrap(), UserDict::default());
+        let mut s = Session::new();
+        type_keys(&mut s, &e, "qiln");
+        s.backspace(&e);
+        s.backspace(&e);
+        type_keys(&mut s, &e, "vs");
+        assert_eq!(s.segments(&e, &s.parse(&e).0)[0].word, "麒中");
+        // the user can still pick another character there
+        let i = s.candidates(&e, 9).iter().position(|w| w == "其").unwrap();
+        s.select(&mut e, i);
+        assert_eq!(s.conversion(&e), "其中");
     }
 
     #[test]

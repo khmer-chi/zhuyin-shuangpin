@@ -65,6 +65,7 @@ pub struct Engine {
 struct MemoKey {
     syls: Vec<Syllable>,
     pins: Vec<(usize, usize, String)>,
+    fixed: Vec<(usize, char)>,
     breaks: Vec<usize>,
     user: u64,
     lambda: u64,
@@ -233,9 +234,22 @@ impl Engine {
     /// Like `convert`, but each pin (start, len, word) forces `word` over those
     /// syllables, and no word crosses a position listed in `breaks`.
     pub fn convert_with(&self, syls: &[Syllable], pins: &[(usize, usize, String)], breaks: &[usize]) -> Vec<Candidate> {
+        self.convert_fixed(syls, pins, &[], breaks)
+    }
+
+    /// Like `convert_with`, but the syllable at each (position, character) in `fixed` reads
+    /// as that character, in whatever word fits there. Pins win over it.
+    pub fn convert_fixed(
+        &self,
+        syls: &[Syllable],
+        pins: &[(usize, usize, String)],
+        fixed: &[(usize, char)],
+        breaks: &[usize],
+    ) -> Vec<Candidate> {
         let key = MemoKey {
             syls: syls.to_vec(),
             pins: pins.to_vec(),
+            fixed: fixed.to_vec(),
             breaks: breaks.to_vec(),
             user: self.user.generation(),
             lambda: self.lambda.to_bits(),
@@ -249,7 +263,7 @@ impl Engine {
             return out;
         }
         drop(memo);
-        let out = self.search(syls, pins, breaks);
+        let out = self.search(syls, pins, fixed, breaks);
         let mut memo = self.memo.lock().unwrap_or_else(|e| e.into_inner());
         if memo.len() >= MEMO {
             memo.remove(0);
@@ -258,12 +272,43 @@ impl Engine {
         out
     }
 
-    fn search(&self, syls: &[Syllable], pins: &[(usize, usize, String)], breaks: &[usize]) -> Vec<Candidate> {
+    /// True if the dictionary reads `c` as this syllable, with the tone if one was typed.
+    pub fn reads(&self, c: char, syl: &Syllable) -> bool {
+        self.dict
+            .lookup(std::slice::from_ref(&syl.zhuyin))
+            .any(|e| e.word.chars().eq([c]) && syl.tone.is_none_or(|t| e.tones.first() == Some(&t)))
+    }
+
+    fn search(
+        &self,
+        syls: &[Syllable],
+        pins: &[(usize, usize, String)],
+        fixed: &[(usize, char)],
+        breaks: &[usize],
+    ) -> Vec<Candidate> {
         let n = syls.len();
+        let fixed: Vec<(usize, char)> =
+            fixed.iter().copied().filter(|f| !pins.iter().any(|p| p.0 <= f.0 && f.0 < p.0 + p.1)).collect();
+        let fits = |i: usize, c: &Candidate| {
+            fixed.iter().filter(|f| i <= f.0 && f.0 < i + c.len).all(|f| {
+                c.word.chars().count() == c.len && c.word.chars().nth(f.0 - i) == Some(f.1)
+            })
+        };
+        // what stands at a position no word covers
+        let unknown = |i: usize| match fixed.iter().find(|f| f.0 == i) {
+            Some(f) => Candidate::raw(&f.1.to_string(), 1, UNKNOWN),
+            None => Candidate::raw(&syls[i].zhuyin, 1, UNKNOWN),
+        };
         let mut states: Vec<Vec<State>> = (0..=n).map(|_| Vec::new()).collect();
         states[0].push(State { score: 0.0, back: None, cand: Candidate::raw("", 0, 0.0) });
         // the words starting at each position, looked up once
-        let at: Vec<Vec<Candidate>> = (0..n).map(|i| self.words_at(&syls[i..])).collect();
+        let at: Vec<Vec<Candidate>> = (0..n)
+            .map(|i| {
+                let mut words = self.words_at(&syls[i..]);
+                words.retain(|c| fits(i, c));
+                words
+            })
+            .collect();
         for i in 0..n {
             if states[i].is_empty() {
                 continue;
@@ -279,7 +324,7 @@ impl Engine {
                     pins.iter().map(|p| p.0).chain(breaks.iter().copied()).filter(|&p| p > i).min().unwrap_or(n);
                 let mut cands: Vec<Candidate> = at[i].iter().filter(|c| i + c.len <= limit).cloned().collect();
                 if !cands.iter().any(|c| c.len == 1) {
-                    cands.push(Candidate::raw(&syls[i].zhuyin, 1, UNKNOWN));
+                    cands.push(unknown(i));
                 }
                 cands
             };
@@ -295,7 +340,7 @@ impl Engine {
                             let mut v: Vec<Candidate> =
                                 at[i + p].iter().filter(|x| x.len <= rest && !(p == 0 && x.len == rest)).cloned().collect();
                             if !v.iter().any(|x| x.len == 1) {
-                                v.push(Candidate::raw(&syls[i + p].zhuyin, 1, UNKNOWN));
+                                v.push(unknown(i + p));
                             }
                             v
                         })
