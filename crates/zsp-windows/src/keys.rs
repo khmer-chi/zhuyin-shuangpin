@@ -130,6 +130,55 @@ pub fn full_width(c: char) -> Option<&'static str> {
     })
 }
 
+/// 成對括號: the brackets that are typed as a pair.
+const PAIRS: [(char, char); 4] = [('「', '」'), ('『', '』'), ('（', '）'), ('《', '》')];
+
+/// What is right after the caret, as far as the application tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Next {
+    /// the end of the text
+    End,
+    Char(char),
+    /// the application does not let us look
+    Unknown,
+}
+
+/// How a typed bracket goes into the document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BracketEdit {
+    /// insert it as it is
+    Plain,
+    /// insert it with this closing bracket, caret in between
+    Pair(char),
+    /// it is already there: only move the caret past it
+    StepOver,
+}
+
+/// Decide how the bracket `c` is typed before `next`; `selected` when it replaces
+/// selected text.
+pub fn bracket_edit(c: char, next: Next, selected: bool) -> BracketEdit {
+    if let Some((_, close)) = PAIRS.iter().find(|p| p.0 == c) {
+        let room = match next {
+            Next::End => true,
+            Next::Char(n) => {
+                n.is_whitespace() || n == '\0' || "，。！？、；：」』）》〉】〕”’…,.!?;:)]}".contains(n)
+            }
+            Next::Unknown => false,
+        };
+        return if room { BracketEdit::Pair(*close) } else { BracketEdit::Plain };
+    }
+    if !selected && next == Next::Char(c) && PAIRS.iter().any(|p| p.1 == c) {
+        return BracketEdit::StepOver;
+    }
+    BracketEdit::Plain
+}
+
+/// Whether the characters around the caret are an empty pair.
+pub fn is_empty_pair(around: &str) -> bool {
+    let mut chars = around.chars();
+    matches!((chars.next(), chars.next(), chars.next()), (Some(a), Some(b), None) if PAIRS.contains(&(a, b)))
+}
+
 /// What the text service should do after a key.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Outcome {
@@ -137,6 +186,8 @@ pub struct Outcome {
     pub eaten: bool,
     /// text to insert into the document (ends the composition first)
     pub commit: String,
+    /// `commit` ends with a bracket to type by [`bracket_edit`] (成對括號)
+    pub bracket: bool,
     /// composition text / candidates may have changed: redraw
     pub refresh: bool,
     /// the user dictionary changed: save it
@@ -170,6 +221,10 @@ pub struct Controller {
     pub tone_digits: bool,
     /// the scheme types symbols with the digits (注音 / 大千式): plain digits are input
     pub digit_symbols: bool,
+    /// 成對括號: an opening bracket brings its closing one
+    pub pairs: bool,
+    /// the last key inserted a pair, which Backspace takes back whole
+    open_pair: bool,
 }
 
 impl Controller {
@@ -222,13 +277,32 @@ impl Controller {
     /// Drop the composition without inserting anything (e.g. the application ended it).
     pub fn reset(&mut self) {
         self.session.cancel();
+        self.open_pair = false;
         self.clear_candidates();
+    }
+
+    /// The text service inserted an empty pair and left the caret inside.
+    pub fn pair_inserted(&mut self) {
+        self.open_pair = true;
+    }
+
+    pub fn forget_pair(&mut self) {
+        self.open_pair = false;
+    }
+
+    /// Whether this key deletes the pair just inserted, provided the caret is still
+    /// inside it (the text service checks the document).
+    pub fn deletes_pair(&self, key: Key, m: Mods) -> bool {
+        self.open_pair && key == Key::Backspace && m == Mods::default() && !self.english && !self.is_composing()
     }
 
     /// TSF's OnTestKeyDown: note the key for Shift-tap detection (TSF does not
     /// call OnKeyDown for keys we decline) and say whether we want it.
     pub fn test_key_down(&mut self, key: Key, m: Mods) -> bool {
         self.shift_tap = key == Key::Shift && !m.ctrl && !m.alt;
+        if !matches!(key, Key::Shift | Key::Modifier) && !self.deletes_pair(key, m) {
+            self.open_pair = false;
+        }
         self.wants(key, m)
     }
 
@@ -257,6 +331,7 @@ impl Controller {
         if matches!(key, Key::Shift | Key::Modifier) {
             return Outcome::default();
         }
+        self.open_pair = false;
         let composing = self.is_composing();
 
         // Caps Lock: English, lowercase unless Shift is held.
@@ -432,6 +507,7 @@ impl Controller {
         if let Some(p) = full_width(c) {
             let mut o = if composing { self.commit(e) } else { Outcome::eaten() };
             o.commit.push_str(p);
+            o.bracket = self.pairs && PAIRS.iter().any(|(open, close)| p.starts_with([*open, *close]));
             o.eaten = true;
             return o;
         }
@@ -612,6 +688,92 @@ mod tests {
         assert_eq!(o.commit, "中文。");
         // a key with no full-width form passes through when idle
         assert!(!c.key_down(&mut e, Key::Punct('='), NONE).eaten);
+    }
+
+    #[test]
+    fn opening_bracket_pairs_where_there_is_room() {
+        for (open, close) in PAIRS {
+            for next in [Next::End, Next::Char('\n'), Next::Char(' '), Next::Char('　'), Next::Char('。'), Next::Char(close)] {
+                assert_eq!(bracket_edit(open, next, false), BracketEdit::Pair(close), "{open} {next:?}");
+            }
+            for next in ['中', 'a', '1', open, '「', '(', '😀'] {
+                assert_eq!(bracket_edit(open, Next::Char(next), false), BracketEdit::Plain, "{open} {next}");
+            }
+            assert_eq!(bracket_edit(open, Next::Unknown, false), BracketEdit::Plain);
+        }
+    }
+
+    #[test]
+    fn closing_bracket_steps_over_itself_only() {
+        for (_, close) in PAIRS {
+            assert_eq!(bracket_edit(close, Next::Char(close), false), BracketEdit::StepOver);
+            assert_eq!(bracket_edit(close, Next::Char(close), true), BracketEdit::Plain); // replaces the selection
+            for next in [Next::End, Next::Unknown, Next::Char('中'), Next::Char('】')] {
+                assert_eq!(bracket_edit(close, next, false), BracketEdit::Plain);
+            }
+        }
+        assert_eq!(bracket_edit('」', Next::Char('』'), false), BracketEdit::Plain);
+        assert_eq!(bracket_edit('，', Next::Char('，'), false), BracketEdit::Plain);
+    }
+
+    #[test]
+    fn brackets_are_marked_only_when_pairs_is_on() {
+        let keys = [
+            (Key::Punct('['), NONE, "「"),
+            (Key::Punct(']'), NONE, "」"),
+            (Key::Punct('['), SHIFT, "『"),
+            (Key::Punct(']'), SHIFT, "』"),
+            (Key::Digit(9), SHIFT, "（"),
+            (Key::Digit(0), SHIFT, "）"),
+            (Key::Punct(','), SHIFT, "《"),
+            (Key::Punct('.'), SHIFT, "》"),
+        ];
+        for pairs in [true, false] {
+            let (mut e, mut c) = (engine(), Controller { pairs, ..Controller::new() });
+            for (key, m, text) in keys {
+                let o = c.key_down(&mut e, key, m);
+                assert_eq!((o.eaten, o.commit.as_str(), o.bracket), (true, text, pairs));
+            }
+            // the composition goes first; other punctuation is not a bracket
+            typ(&mut c, &mut e, "vswf");
+            let o = c.key_down(&mut e, Key::Punct('['), NONE);
+            assert_eq!((o.commit.as_str(), o.bracket), ("中文「", pairs));
+            assert!(!c.key_down(&mut e, Key::Punct(','), NONE).bracket);
+            // quotes have no full-width form here: they still go to the application
+            assert!(!c.key_down(&mut e, Key::Punct('\''), NONE).eaten);
+            assert!(!c.key_down(&mut e, Key::Punct('\''), SHIFT).eaten);
+            // English mode
+            c.english = true;
+            assert_eq!(c.key_down(&mut e, Key::Punct('['), NONE), Outcome::default());
+        }
+    }
+
+    #[test]
+    fn backspace_deletes_only_the_pair_just_inserted() {
+        let (mut e, mut c) = (engine(), Controller { pairs: true, ..Controller::new() });
+        assert!(!c.deletes_pair(Key::Backspace, NONE));
+        c.pair_inserted();
+        // Shift going down or up and repeated tests keep it
+        c.test_key_down(Key::Shift, SHIFT);
+        c.test_key_down(Key::Backspace, NONE);
+        assert!(c.deletes_pair(Key::Backspace, NONE));
+        assert!(!c.deletes_pair(Key::Backspace, Mods { ctrl: true, ..NONE }));
+        // the key itself uses it up
+        assert!(!c.key_down(&mut e, Key::Backspace, NONE).eaten);
+        assert!(!c.deletes_pair(Key::Backspace, NONE));
+        // any other key ends it, also one that only reaches OnTestKeyDown
+        c.pair_inserted();
+        c.test_key_down(Key::Left, NONE);
+        assert!(!c.deletes_pair(Key::Backspace, NONE));
+        // while composing, Backspace edits the composition
+        c.pair_inserted();
+        typ(&mut c, &mut e, "vs");
+        c.pair_inserted();
+        assert!(!c.deletes_pair(Key::Backspace, NONE));
+
+        for (around, yes) in [("「」", true), ("《》", true), ("「』", false), ("「", false), ("」「", false), ("「」」", false), ("", false)] {
+            assert_eq!(is_empty_pair(around), yes, "{around}");
+        }
     }
 
     #[test]

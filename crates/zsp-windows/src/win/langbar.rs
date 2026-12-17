@@ -19,8 +19,10 @@ const SINK_COOKIE: u32 = 1;
 const MENU_TOGGLE: u32 = 100;
 const MENU_TONE_DIGITS: u32 = 101;
 const MENU_SYNC: u32 = 102;
+const MENU_PAIRS: u32 = 103;
 const SYNC_LABEL: &str = "同步…";
 const TONE_DIGITS_LABEL: &str = "數字鍵打聲調（Shift＋數字選字）";
+const PAIRS_LABEL: &str = "成對括號（打「自動補上」）";
 
 #[implement(ITfLangBarItemButton, ITfSource)]
 pub struct LangBarButton {
@@ -65,6 +67,12 @@ impl LangBarButton {
             s.set_tone_digits(on);
             return Ok(());
         }
+        if id == MENU_PAIRS {
+            let mut s = store();
+            let on = !s.pairs;
+            s.set_pairs(on);
+            return Ok(());
+        }
         if let Some((scheme, _)) = (id as usize).checked_sub(1).and_then(|i| SCHEMES.get(i)) {
             store().set_scheme(scheme);
         }
@@ -73,9 +81,9 @@ impl LangBarButton {
 
     /// Right-click menu on the taskbar button (Windows 8+ calls OnClick, not InitMenu).
     fn popup_menu(&self, pt: &POINT) -> Result<()> {
-        let (current, tone_digits) = {
+        let (current, tone_digits, pairs) = {
             let s = store();
-            (s.scheme_id.clone(), s.tone_digits)
+            (s.scheme_id.clone(), s.tone_digits, s.pairs)
         };
         unsafe {
             let menu = CreatePopupMenu()?;
@@ -86,6 +94,8 @@ impl LangBarButton {
             AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
             let check = if tone_digits { MF_CHECKED } else { MF_UNCHECKED };
             AppendMenuW(menu, MF_STRING | check, MENU_TONE_DIGITS as usize, &HSTRING::from(TONE_DIGITS_LABEL))?;
+            let check = if pairs { MF_CHECKED } else { MF_UNCHECKED };
+            AppendMenuW(menu, MF_STRING | check, MENU_PAIRS as usize, &HSTRING::from(PAIRS_LABEL))?;
             AppendMenuW(menu, MF_STRING, MENU_SYNC as usize, &HSTRING::from(SYNC_LABEL))?;
             AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
             AppendMenuW(menu, MF_STRING, MENU_TOGGLE as usize, &HSTRING::from("中／英切換（Shift）"))?;
@@ -154,9 +164,9 @@ impl ITfLangBarItemButton_Impl for LangBarButton_Impl {
     /// Menu for the classic floating language bar.
     fn InitMenu(&self, menu: Option<&ITfMenu>) -> Result<()> {
         let menu = menu.ok_or(E_INVALIDARG)?;
-        let (current, tone_digits) = {
+        let (current, tone_digits, pairs) = {
             let s = store();
-            (s.scheme_id.clone(), s.tone_digits)
+            (s.scheme_id.clone(), s.tone_digits, s.pairs)
         };
         unsafe {
             menu.AddMenuItem(
@@ -165,6 +175,14 @@ impl ITfLangBarItemButton_Impl for LangBarButton_Impl {
                 HBITMAP::default(),
                 HBITMAP::default(),
                 &utf16(TONE_DIGITS_LABEL),
+                std::ptr::null_mut(),
+            )?;
+            menu.AddMenuItem(
+                MENU_PAIRS,
+                if pairs { TF_LBMENUF_CHECKED } else { 0 },
+                HBITMAP::default(),
+                HBITMAP::default(),
+                &utf16(PAIRS_LABEL),
                 std::ptr::null_mut(),
             )?;
             menu.AddMenuItem(MENU_SYNC, 0, HBITMAP::default(), HBITMAP::default(), &utf16(SYNC_LABEL), std::ptr::null_mut())?;

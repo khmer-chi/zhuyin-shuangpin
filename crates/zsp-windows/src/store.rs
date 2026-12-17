@@ -19,6 +19,8 @@ pub struct Store {
     pub scheme_id: String,
     /// 數字鍵打聲調 (settings.json "digits": "tone")
     pub tone_digits: bool,
+    /// 成對括號 (settings.json "pairs"), on unless turned off
+    pub pairs: bool,
     user_dir: PathBuf,
     user_mtime: Option<SystemTime>,
     settings_mtime: Option<SystemTime>,
@@ -43,6 +45,14 @@ fn read_tone_digits(user_dir: &Path) -> bool {
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .and_then(|v| v.get("digits")?.as_str().map(|d| d == "tone"))
         .unwrap_or(false)
+}
+
+fn read_pairs(user_dir: &Path) -> bool {
+    std::fs::read_to_string(user_dir.join("settings.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("pairs")?.as_bool())
+        .unwrap_or(true)
 }
 
 fn compile(id: &str) -> Scheme {
@@ -72,6 +82,7 @@ impl Store {
             engine,
             scheme_id,
             tone_digits: read_tone_digits(&user_dir),
+            pairs: read_pairs(&user_dir),
             user_mtime: mtime(&user_path),
             settings_mtime: mtime(&user_dir.join("settings.json")),
             user_dir,
@@ -84,6 +95,7 @@ impl Store {
         if mtime(&settings) != self.settings_mtime {
             self.settings_mtime = mtime(&settings);
             self.tone_digits = read_tone_digits(&self.user_dir);
+            self.pairs = read_pairs(&self.user_dir);
             let id = read_scheme_id(&self.user_dir);
             if id != self.scheme_id {
                 self.engine.scheme = compile(&id);
@@ -114,11 +126,18 @@ impl Store {
         self.save_settings();
     }
 
+    /// 成對括號 on or off; remembered.
+    pub fn set_pairs(&mut self, on: bool) {
+        self.pairs = on;
+        self.save_settings();
+    }
+
     fn save_settings(&mut self) {
         let path = self.user_dir.join("settings.json");
         let json = serde_json::json!({
             "scheme": self.scheme_id,
             "digits": if self.tone_digits { "tone" } else { "select" },
+            "pairs": self.pairs,
         });
         if self.write(&path, &json.to_string()) {
             self.settings_mtime = mtime(&path);
@@ -180,6 +199,10 @@ mod tests {
         s.set_tone_digits(true);
         let again = Store::load(&[], dir.clone()).unwrap();
         assert_eq!((again.scheme_id.as_str(), again.tone_digits), ("xiaohe", true));
+        assert!(again.pairs); // on by default
+        s.set_pairs(false);
+        let again = Store::load(&[], dir.clone()).unwrap();
+        assert_eq!((again.tone_digits, again.pairs), (true, false));
         assert!(dir.join("user.json").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -189,8 +212,10 @@ mod tests {
         let dir = temp_dir("refresh");
         let mut a = Store::load(&[], dir.clone()).unwrap();
         let mut b = Store::load(&[], dir.clone()).unwrap();
+        b.set_pairs(false);
         b.set_scheme("mspy");
         a.refresh();
+        assert!(!a.pairs);
         assert_eq!(a.scheme_id, "mspy");
         std::fs::remove_dir_all(&dir).unwrap();
     }
