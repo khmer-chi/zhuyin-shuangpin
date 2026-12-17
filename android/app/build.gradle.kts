@@ -64,4 +64,5 @@ dependencies {
     implementation("com.android.billingclient:billing:9.1.0")
     // 同步: scan another device's QR code (Google code scanner: no camera permission, the UI runs in Play services)
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    testImplementation("junit:junit:4.13.2")
 }

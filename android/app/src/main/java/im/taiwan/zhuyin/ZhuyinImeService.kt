@@ -25,6 +25,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -85,6 +86,12 @@ class ZhuyinImeService : InputMethodService() {
     private var lastShiftTap = 0L
     /** the scheme puts Zhuyin symbols on the digits and , . / ; - (注音 / 大千式) */
     private var digitLayout = false
+    /** 成對括號: the pair just typed and the cursor's place in it, so one ⌫ takes both;
+     *  gone once anything else is typed or the cursor moves */
+    private var openPair: String? = null
+    private var pairCursor = -1
+    /** the app has reported the cursor in the pair (reports of earlier typing may still come before) */
+    private var pairSeen = false
     /** key-up events to swallow because we handled their key-down */
     private val consumed = mutableSetOf<Int>()
 
@@ -185,6 +192,7 @@ class ZhuyinImeService : InputMethodService() {
             addView(clipKey)
         }
         keyboard = KeyboardView(this, ::onKey)
+        keyboard.onPairLongPress = ::pickBracket
         applyScheme()
         panel = buildPanel(p, dp)
         gridList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -237,6 +245,7 @@ class ZhuyinImeService : InputMethodService() {
         applyScheme()
         Native.cancel()
         if (!restarting) forgetCleared()
+        openPair = null
         knownWords = null // 同步 may have brought words in
         closePanel()
         closeGrid()
@@ -262,6 +271,7 @@ class ZhuyinImeService : InputMethodService() {
         english = latinOnly || keyboard.numpad != Numpad.NONE
         keyboard.english = english
         keyboard.shift = Shift.OFF
+        keyboard.pairKeys = text && !latinOnly && Prefs.pairs(this)
         keyboard.showTones = Prefs.showTones(this)
         keyboard.haptics = Prefs.haptics(this)
         keyboard.sound = Prefs.sound(this)
@@ -297,6 +307,7 @@ class ZhuyinImeService : InputMethodService() {
         oldSelStart: Int, oldSelEnd: Int, newSelStart: Int, newSelEnd: Int, candStart: Int, candEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candStart, candEnd)
+        if (newSelStart == pairCursor && newSelEnd == pairCursor) pairSeen = true else if (pairSeen) openPair = null
         // the user tapped elsewhere in the text: drop the composition
         if (Native.isComposing() && candStart == -1 && candEnd == -1) {
             Native.cancel()
@@ -307,9 +318,11 @@ class ZhuyinImeService : InputMethodService() {
     // ---- keys ----
 
     private fun onKey(k: KeyDef) {
+        if (k.kind !in setOf(Kind.DEL, Kind.SHIFT, Kind.SYMBOLS, Kind.LETTERS)) openPair = null
         when (k.kind) {
             Kind.CHAR -> typeChar(k.value[0])
             Kind.TEXT -> { commitComposition(); commit(k.value) }
+            Kind.PAIR -> typeBracket(k.value)
             Kind.DEL -> delete()
             // 注音: space is the first tone when the last syllable has none; otherwise it sends
             Kind.SPACE -> if (!Native.isComposing()) commit(" ") else if (Native.input(' '.code)) refresh() else commitComposition()
@@ -376,8 +389,64 @@ class ZhuyinImeService : InputMethodService() {
         if (Native.isComposing()) {
             Native.backspace()
             refresh()
-        } else {
+        } else if (!deletePair()) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+        }
+    }
+
+    /** A pair key, or only its closing bracket: see [Pairs.action]. */
+    private fun typeBracket(key: String) {
+        commitComposition()
+        val ic = currentInputConnection ?: return
+        when (Pairs.action(key, ic.getTextAfterCursor(1, 0))) {
+            Pairs.Action.PAIR -> {
+                ic.beginBatchEdit()
+                ic.commitText(key.take(1), 1)
+                ic.commitText(key.drop(1), 0) // 0: the cursor stays before it
+                ic.endBatchEdit()
+                pairCursor = cursor()
+                pairSeen = false
+                openPair = key.takeIf { pairCursor > 0 }
+            }
+            Pairs.Action.STEP -> {
+                val at = cursor()
+                // selected text, or the app doesn't say where the cursor is: type it
+                if (at < 0 || !ic.setSelection(at + 1, at + 1)) commit(key.take(1))
+            }
+            Pairs.Action.SINGLE -> commit(key.take(1))
+        }
+    }
+
+    /** Where the cursor is in the text; -1 when text is selected or the app doesn't say. */
+    private fun cursor(): Int {
+        val t = currentInputConnection?.getExtractedText(ExtractedTextRequest(), 0) ?: return -1
+        return if (t.selectionStart < 0 || t.selectionStart != t.selectionEnd) -1 else t.startOffset + t.selectionStart
+    }
+
+    /** ⌫ right after typing a pair, with nothing in it yet: take both brackets. */
+    private fun deletePair(): Boolean {
+        val pair = openPair ?: return false
+        openPair = null
+        val ic = currentInputConnection ?: return false
+        if (cursor() != pairCursor || ic.getTextBeforeCursor(1, 0)?.toString() != pair.take(1) ||
+            ic.getTextAfterCursor(1, 0)?.toString() != pair.drop(1)
+        ) return false
+        return ic.deleteSurroundingText(1, 1)
+    }
+
+    /** Long press on a pair key: only one of the two brackets. */
+    private fun pickBracket(k: KeyDef) {
+        // on the key's side of the keyboard: quotes on the right, brackets on the left
+        PopupMenu(this, keyboard, if (k.value[0] in "「『") Gravity.END else Gravity.START).apply {
+            k.value.forEachIndexed { i, c ->
+                menu.add(0, i, i, "只打 $c").contentDescription = "只打" + KeyboardView.SPOKEN[c.toString()]
+            }
+            setOnMenuItemClickListener { item ->
+                openPair = null
+                if (item.itemId == 0) { commitComposition(); commit(k.value.take(1)) } else typeBracket(k.value.drop(1))
+                true
+            }
+            show()
         }
     }
 
@@ -770,6 +839,7 @@ class ZhuyinImeService : InputMethodService() {
     }
 
     private fun commit(text: String) {
+        openPair = null
         currentInputConnection?.commitText(text, 1)
     }
 
@@ -964,6 +1034,11 @@ class ZhuyinImeService : InputMethodService() {
     // ---- physical keyboard (and `adb shell input text`) ----
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_DEL && event.hasNoModifiers() && deletePair()) {
+            consumed += keyCode
+            return true
+        }
+        if (!KeyEvent.isModifierKey(keyCode)) openPair = null
         if (english || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) {
             return super.onKeyDown(keyCode, event)
         }

@@ -21,6 +21,10 @@ object Prefs {
     fun sound(c: Context) = prefs(c).getBoolean("sound", false)
     fun setSound(c: Context, on: Boolean) = prefs(c).edit().putBoolean("sound", on).apply()
 
+    /** 成對括號: 「 brings its 」, the cursor between them */
+    fun pairs(c: Context) = prefs(c).getBoolean("pairs", true)
+    fun setPairs(c: Context, on: Boolean) = prefs(c).edit().putBoolean("pairs", on).apply()
+
     /** the 雙拼 scheme to go back to from 注音（大千） with the 注/雙 key */
     fun lastShuangpin(c: Context) = prefs(c).getString("last_shuangpin", null) ?: "ziranma"
     fun setLastShuangpin(c: Context, id: String) = prefs(c).edit().putString("last_shuangpin", id).apply()

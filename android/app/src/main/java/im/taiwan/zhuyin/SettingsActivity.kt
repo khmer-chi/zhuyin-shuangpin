@@ -142,6 +142,10 @@ class SettingsActivity : Activity() {
         heading("聲調鍵")
         check("顯示 ˉ ˊ ˇ ˋ ˙ 一排（打完一個字可以補聲調，選字會少很多）", Prefs.showTones(this)) { Prefs.setShowTones(this, it) }
 
+        heading("成對括號")
+        check("打「會自動補上」，游標停在中間；再按一次」就跳出去", Prefs.pairs(this)) { Prefs.setPairs(this, it) }
+        body("符號鍵盤上的「」是一個鍵：點一下打一組，在」前面再點一下就跳出去；長按可以只打一邊。", 13f, p.muted)
+
         heading("按鍵回饋")
         check("按鍵震動", Prefs.haptics(this)) { Prefs.setHaptics(this, it) }
         check("按鍵音", Prefs.sound(this)) { Prefs.setSound(this, it) }

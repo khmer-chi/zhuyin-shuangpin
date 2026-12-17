@@ -16,12 +16,13 @@ import android.os.Looper
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.customview.widget.ExploreByTouchHelper
 
-/** What a key does. SCHEME switches between the 雙拼 scheme and 注音（大千）. */
-enum class Kind { CHAR, TEXT, DEL, ENTER, SPACE, MODE, SYMBOLS, LETTERS, GLOBE, TONE, SHIFT, SCHEME }
+/** What a key does. SCHEME switches between the 雙拼 scheme and 注音（大千）; PAIR types both brackets. */
+enum class Kind { CHAR, TEXT, PAIR, DEL, ENTER, SPACE, MODE, SYMBOLS, LETTERS, GLOBE, TONE, SHIFT, SCHEME }
 
 /** English shift: off, the next letter only, or caps lock (double tap) */
 enum class Shift { OFF, ONCE, LOCK }
@@ -95,6 +96,11 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
     /** show the ˉ ˊ ˇ ˋ ˙ row (schemes whose tones are on 1–5) */
     var showTones = true
         set(v) { field = v; relayout() }
+    /** 成對括號: one key for both brackets on the symbol keys */
+    var pairKeys = false
+        set(v) { if (v != field) { field = v; relayout() } }
+    /** a long press on a PAIR key */
+    var onPairLongPress: ((KeyDef) -> Unit)? = null
     /** the 雙拼 ↔ 注音 key: "注" (go to 注音) or "雙" (back to 雙拼); null: no such key */
     var schemeToggle: String? = null
         set(v) { if (v != field) { field = v; relayout() } }
@@ -266,11 +272,14 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
     /** 中文 symbols: full-width punctuation */
     private fun symbolRows(): List<List<KeyDef>> {
         fun texts(s: List<String>) = s.map { KeyDef(Kind.TEXT, it) }
+        // two keys: a pair on each, or the first pair's opening and closing bracket
+        fun brackets(a: String, b: String) =
+            if (pairKeys) listOf(KeyDef(Kind.PAIR, a), KeyDef(Kind.PAIR, b)) else texts(a.map { it.toString() })
         return listOf(
             texts("1234567890".map { it.toString() }),
-            texts(listOf("，", "。", "？", "！", "、", "：", "；", "「", "」", "…")),
+            texts(listOf("，", "。", "？", "！", "、", "：", "；")) + brackets("「」", "『』") + texts(listOf("…")),
             listOf(KeyDef(Kind.LETTERS, label = "注", weight = 1.4f)) +
-                texts(listOf("（", "）", "—", "～", "＠", "＃", "％", "＊")) + KeyDef(Kind.DEL, label = "⌫", weight = 1.4f),
+                brackets("（）", "《》") + texts(listOf("—", "～", "＠", "＃", "％", "＊")) + KeyDef(Kind.DEL, label = "⌫", weight = 1.4f),
             listOf(
                 KeyDef(Kind.LETTERS, label = "ㄅㄆㄇ", weight = 1.4f),
                 KeyDef(Kind.GLOBE, label = "🌐"),
@@ -370,7 +379,7 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
             pressed === k -> p.keyDown
             dim -> p.keyFn
             k.kind == Kind.SHIFT && shift != Shift.OFF -> p.key
-            k.kind == Kind.CHAR || k.kind == Kind.TEXT || k.kind == Kind.SPACE -> p.key
+            k.kind == Kind.CHAR || k.kind == Kind.TEXT || k.kind == Kind.PAIR || k.kind == Kind.SPACE -> p.key
             else -> p.keyFn
         }
         c.drawRoundRect(r, radius, radius, fill)
@@ -519,6 +528,17 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
         }
     }
 
+    /** the long press was taken: ignore the finger until it lifts */
+    private var longPressed = false
+    private val longPress = Runnable {
+        val k = pressed ?: return@Runnable
+        longPressed = true
+        pressed = null
+        invalidate()
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        onPairLongPress?.invoke(k)
+    }
+
     private fun click(k: KeyDef) {
         if (haptics) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         if (sound) {
@@ -542,14 +562,17 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
                     listener(pressed!!)
                     repeat.postDelayed(repeatDelete, 400)
                 }
+                longPressed = false
+                if (pressed?.kind == Kind.PAIR) repeat.postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 invalidate()
             }
-            MotionEvent.ACTION_MOVE -> {
+            MotionEvent.ACTION_MOVE -> if (!longPressed) {
                 val k = keyAt(e.x, e.y)
-                if (k !== pressed && pressed?.kind != Kind.DEL) { pressed = k; invalidate() }
+                if (k !== pressed && pressed?.kind != Kind.DEL) { repeat.removeCallbacks(longPress); pressed = k; invalidate() }
             }
             MotionEvent.ACTION_UP -> {
                 repeat.removeCallbacks(repeatDelete)
+                repeat.removeCallbacks(longPress)
                 val k = pressed
                 pressed = null
                 invalidate()
@@ -557,6 +580,7 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
             }
             MotionEvent.ACTION_CANCEL -> {
                 repeat.removeCallbacks(repeatDelete)
+                repeat.removeCallbacks(longPress)
                 pressed = null
                 invalidate()
             }
@@ -585,7 +609,7 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
                 lab.zero.isNotEmpty() -> "$letter，" + lab.zero.replace(" ", "、")
                 else -> letter
             }
-            Kind.TEXT -> SPOKEN[k.value] ?: k.value
+            Kind.TEXT, Kind.PAIR -> SPOKEN[k.value] ?: k.value
             Kind.DEL -> "刪除"
             Kind.ENTER -> if (enterLabel == "⏎") "換行" else enterLabel
             Kind.SPACE -> "空白"
@@ -622,14 +646,21 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
             node.contentDescription = describe(k)
             node.className = "android.widget.Button"
             node.addAction(AccessibilityNodeInfoCompat.ACTION_CLICK)
+            if (k.kind == Kind.PAIR) {
+                node.addAction(AccessibilityNodeInfoCompat.AccessibilityActionCompat(AccessibilityNodeInfoCompat.ACTION_LONG_CLICK, "只打一邊"))
+            }
             val b = Rect()
             r.roundOut(b)
             node.setBoundsInParent(b)
         }
 
         override fun onPerformActionForVirtualView(id: Int, action: Int, arguments: Bundle?): Boolean {
-            if (action != AccessibilityNodeInfoCompat.ACTION_CLICK) return false
             val k = rects.getOrNull(id)?.second ?: return false
+            if (action == AccessibilityNodeInfoCompat.ACTION_LONG_CLICK && k.kind == Kind.PAIR) {
+                onPairLongPress?.invoke(k)
+                return true
+            }
+            if (action != AccessibilityNodeInfoCompat.ACTION_CLICK) return false
             click(k)
             listener(k)
             invalidateVirtualView(id)
@@ -638,9 +669,11 @@ class KeyboardView(context: Context, private val listener: (KeyDef) -> Unit) : V
     }
 
     companion object {
-        private val SPOKEN = mapOf(
+        val SPOKEN = mapOf(
             "，" to "逗號", "。" to "句號", "？" to "問號", "！" to "驚嘆號", "、" to "頓號", "：" to "冒號",
             "；" to "分號", "「" to "上引號", "」" to "下引號", "…" to "刪節號",
+            "『" to "上雙引號", "』" to "下雙引號", "（" to "左括號", "）" to "右括號", "《" to "左書名號", "》" to "右書名號",
+            "「」" to "一對引號", "『』" to "一對雙引號", "（）" to "一對括號", "《》" to "一對書名號",
             "," to "逗號", "." to "點", "@" to "小老鼠", "/" to "斜線", "-" to "減號", "_" to "底線",
             "+" to "加號", "*" to "星號", "#" to "井號", ":" to "冒號", ";" to "分號", "?" to "問號",
             "!" to "驚嘆號", "'" to "單引號", "\"" to "雙引號", "(" to "左括號", ")" to "右括號",
