@@ -9,7 +9,7 @@
 # The pkg installs for the current user into ~/Library/Input Methods (no admin password, usable
 # without logging out) with dict.bin / lm.bin inside the app's Resources; user files stay in ~/Library/Application Support/ZhuyinShuangpin.
 # Env: ZSP_DATA_DIR (default data/generated), ZSP_APP_IDENTITY, ZSP_INSTALLER_IDENTITY,
-# ZSP_NOTARY_PROFILE (default zsp-notary).
+# ZSP_NOTARY_PROFILE (default zsp-notary; without it, secrets/asc-api-key.json is used).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -64,7 +64,24 @@ if [ $DEV = 0 ]; then
   security find-identity -v | grep 'Developer ID Installer'
 只想先試做流程、不簽名：./macos/package.sh --dev"
   fi
-  if [ $NOTARIZE = 1 ] && ! xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
+  NOTARY=(--keychain-profile "$PROFILE")
+  NOTARY_NAME="鑰匙圈設定 $PROFILE"
+  if [ $NOTARIZE = 1 ] && ! xcrun notarytool history "${NOTARY[@]}" >/dev/null 2>&1 && [ -s secrets/asc-api-key.json ]; then
+    # no keychain profile: the project's App Store Connect API key, as a .p8 only while this runs
+    KEYDIR=$(mktemp -d)
+    trap 'rm -rf "$KEYDIR"' EXIT
+    read -r KEY_ID ISSUER < <(python3 -I - "$KEYDIR/key.p8" <<'PY'
+import json, os, sys
+d = json.load(open("secrets/asc-api-key.json"))
+with os.fdopen(os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+    f.write(d["key"])
+print(d["key_id"], d["issuer_id"])
+PY
+)
+    NOTARY=(--key "$KEYDIR/key.p8" --key-id "$KEY_ID" --issuer "$ISSUER")
+    NOTARY_NAME="secrets/asc-api-key.json"
+  fi
+  if [ $NOTARIZE = 1 ] && ! xcrun notarytool history "${NOTARY[@]}" >/dev/null 2>&1; then
     die "找不到公證（notarization）用的鑰匙圈設定「${PROFILE}」，或它無法登入。在終端機執行（<id> 換成你的 Apple ID 電子郵件）：
   xcrun notarytool store-credentials $PROFILE --apple-id <id> --team-id $TEAM
 它會要你輸入「App 專用密碼」：到 https://account.apple.com（appleid.apple.com）→ 登入與安全性 → App 專用密碼 產生一組，自己貼進去（不是 Apple ID 密碼）。
@@ -72,7 +89,7 @@ if [ $DEV = 0 ]; then
   fi
   echo "App 簽名：$APP_ID"
   echo "安裝檔簽名：$INST_ID"
-  if [ $NOTARIZE = 1 ]; then echo "公證設定：$PROFILE"; fi
+  if [ $NOTARIZE = 1 ]; then echo "公證設定：$NOTARY_NAME"; fi
 fi
 
 # ---------- build ----------
@@ -233,12 +250,12 @@ fi
 if [ $NOTARIZE = 1 ]; then
   step "公證（上傳到 Apple，通常幾分鐘）"
   RESULT="$STAGE/notary.json"
-  xcrun notarytool submit "$OUT" --keychain-profile "$PROFILE" --wait --output-format json > "$RESULT" || true
+  xcrun notarytool submit "$OUT" "${NOTARY[@]}" --wait --output-format json > "$RESULT" || true
   STATUS=$(plutil -extract status raw "$RESULT" 2>/dev/null || echo "?")
   SUB_ID=$(plutil -extract id raw "$RESULT" 2>/dev/null || echo "")
   if [ "$STATUS" != Accepted ]; then
     cat "$RESULT" >&2
-    if [ -n "$SUB_ID" ]; then xcrun notarytool log "$SUB_ID" --keychain-profile "$PROFILE" >&2 || true; fi
+    if [ -n "$SUB_ID" ]; then xcrun notarytool log "$SUB_ID" "${NOTARY[@]}" >&2 || true; fi
     die "公證沒有通過（狀態：${STATUS}）。上面是 Apple 的紀錄。"
   fi
   echo "公證通過（${SUB_ID}）"

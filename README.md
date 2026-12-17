@@ -67,7 +67,7 @@ python3 -I tools/eval_errors.py data/generated/dict.tsv eval.out              # 
 ```
 
 - 版本號取自 `macos/Info.plist` 的 `CFBundleShortVersionString`；發新版前改它（和 `CFBundleVersion`）。
-- 需要（一次性）：團隊 2JNWA862PG 的「Developer ID Application」與「Developer ID Installer」憑證（只有帳號持有人能建立，Xcode 不行就到 developer.apple.com 用 CSR 建）；公證帳號用 App Store Connect API 金鑰：`xcrun notarytool store-credentials zsp-notary --key ~/.appstoreconnect/private_keys/AuthKey_<ID>.p8 --key-id <ID> --issuer <Issuer ID>`（也可以改用 `--apple-id` 加 App 專用密碼）。缺什麼腳本會說。
+- 需要（一次性）：團隊 2JNWA862PG 的「Developer ID Application」與「Developer ID Installer」憑證（只有帳號持有人能建立，Xcode 不行就到 developer.apple.com 用 CSR 建）；公證帳號用 App Store Connect API 金鑰：`xcrun notarytool store-credentials zsp-notary --key ~/.appstoreconnect/private_keys/AuthKey_<ID>.p8 --key-id <ID> --issuer <Issuer ID>`（也可以改用 `--apple-id` 加 App 專用密碼）。沒有這個鑰匙圈設定時，直接用 `secrets/asc-api-key.json`。缺什麼腳本會說。
 - 詞庫與模型讀 `data/generated/dict.bin`、`lm.bin`（或 `ZSP_DATA_DIR`），打包進 App 的 `Contents/Resources`。
 - 只裝給目前的使用者：`~/Library/Input Methods/ZhuyinShuangpin.app`（不用管理者密碼、不用登出，和 `install.sh` 的開發版是同一個位置，會直接蓋掉它）。只支援 Apple silicon、macOS 13 以上；在 Intel Mac 上打開安裝檔會直接說明不支援。安裝後（postinstall）自動結束舊版、重新啟動 TextInputMenuAgent、登錄並啟用輸入法，再切換到注音雙拼；第一次使用時會顯示一次歡迎畫面和鍵位圖。舊版 .pkg 若裝過 `/Library/Input Methods/ZhuyinShuangpin.app`，要自己刪掉（`sudo rm -rf`），兩份同時存在時系統不一定用新的。使用者的 `user.json`、`settings.json` 仍在 `~/Library/Application Support/ZhuyinShuangpin`。
 - App 啟動時，`Contents/Resources` 有 dict.bin 和 lm.bin 就用那份，否則（`install.sh` 的開發版）讀使用者資料夾裡的。
@@ -76,7 +76,7 @@ python3 -I tools/eval_errors.py data/generated/dict.tsv eval.out              # 
 
 - 跟內建注音一樣：← →（或 Tab／Shift＋Tab）移到句子裡的其他詞（粗底線標示），↓ 或空白展開那個詞的候選；展開後 ← → 移動反白、空白或 Enter 選取、↓ ↑ 翻頁（第一頁按 ↑ 或 Esc 收起）。候選列表裡 ⏎ 開頭的是整句，• 結尾的是學過的詞。也可以直接按數字選字換掉焦點詞；連續選的字會合成詞學起來（課＋金→課金）。選單「數字鍵打聲調」打開後，數字直接打聲調、Shift＋數字選字，展開候選後數字也能直接選（聲調可大幅減少選字，見下方評估）。候選第 1 個永遠是那個位置原本自動選的詞，選錯了按 1 就還原；只有送出時還留著的選字才會學。
 - 選過的字詞會排到最前面（即使上下文偏好別的字）。選錯了：在候選列表按 Option＋數字，把那個學到的字詞忘掉（游標下方會顯示「已忘記：…」）；選單「學過的詞…」可以搜尋、刪除或全部重設。選單「鍵位圖…」顯示目前方案每個鍵的聲母和韻母。
-- 單按一下 Shift 切換中／英文（預設開，選單可關）；英文模式時游標下方一直顯示「英」。開著 Caps Lock 時打小寫英文（加 Shift 打大寫）。
+- 單按一下 Shift 切換中／英文（預設開，選單可關）；英文模式時游標下方一直顯示「英」。開著 Caps Lock 時跟系統一樣打大寫英文。
 **注音（大千）模式**：一鍵一個注音符號，跟一般注音輸入法一樣。空白在最後一個字還沒有聲調時是一聲，再按一次才送出；6 3 4 7 是二三四聲和輕聲。數字和 `, . / ; -` 都是注音鍵，所以選字改用 Shift＋數字（或按 ↓ 展開候選後直接按數字），Shift＋`,` `.` 打全形逗號、句號。Delete 在字還沒打聲調時一次刪一個符號。注音模式和大千式注音雙拼在所有平台都這樣處理（iPhone 會多一排數字鍵）。
 
 單獨打注音符號：只打第一鍵再按空白（`b` 空白 → ㄅ），或用數字從候選選（`a` → ㄚ ㄞ ㄠ ㄢ ㄤ）；或先按 `` ` `` 進入符號模式，照大千鍵盤位置連續打（`` ` `` `1qa` 空白 → ㄅㄆㄇ）。
