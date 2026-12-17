@@ -180,17 +180,23 @@ struct PhrasesView: View {
     }
 }
 
-/// 按鍵觸覺、按鍵音、放大預覽: saved in the App Group for the keyboard.
+/// 按鍵觸覺、按鍵音、放大預覽、成對括號: saved in the App Group for the keyboard.
 struct KeyboardSettingsSection: View {
     @State private var haptics = Prefs.haptics
     @State private var clicks = Prefs.clicks
     @State private var preview = Prefs.keyPreview
+    @State private var pairs = Prefs.pairBrackets
 
     var body: some View {
         Section {
             Toggle("按鍵觸覺", isOn: $haptics).onChange(of: haptics) { Prefs.haptics = $0; KeyFeedback.reload() }
             Toggle("按鍵音", isOn: $clicks).onChange(of: clicks) { Prefs.clicks = $0; KeyFeedback.reload() }
             Toggle("按鍵放大預覽", isOn: $preview).onChange(of: preview) { Prefs.keyPreview = $0; KeyFeedback.reload() }
+            Toggle(isOn: $pairs) {
+                Text("成對括號")
+                Text("打「會自動補上」，游標停在中間；再按一次」就跳出去").font(.footnote).foregroundStyle(.secondary)
+            }
+            .onChange(of: pairs) { Prefs.pairBrackets = $0 }
             NavigationLink { LearnedWordsView() } label: { Label("學過的詞", systemImage: "text.book.closed") }
             NavigationLink { PhrasesView() } label: { Label("常用語", systemImage: "text.quote") }
         } header: {

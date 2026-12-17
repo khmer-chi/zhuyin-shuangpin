@@ -39,6 +39,12 @@ enum Prefs {
         set { group?.set(newValue, forKey: "kb.preview") }
     }
 
+    /// 成對括號: 「 brings 」 with it
+    static var pairBrackets: Bool {
+        get { bool("kb.pairs", default: true) }
+        set { group?.set(newValue, forKey: "kb.pairs") }
+    }
+
     // MARK: written by the keyboard, read by the app's 開始使用
 
     /// The keyboard reports itself each time it appears (only possible with full access).

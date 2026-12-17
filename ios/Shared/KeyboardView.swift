@@ -536,6 +536,7 @@ final class KeyboardView: UIView, UIInputViewAudioFeedback {
     private static let symbolNames: [String: String] = [
         "，": "逗號", "。": "句號", "？": "問號", "！": "驚嘆號", "：": "冒號", "；": "分號", "、": "頓號",
         "「": "上引號", "」": "下引號", "『": "上雙引號", "』": "下雙引號", "（": "左括號", "）": "右括號",
+        "「」": "一對引號", "（）": "一對括號",
         "《": "左書名號", "》": "右書名號", "……": "刪節號", "——": "破折號", "～": "波浪號",
     ]
 
@@ -582,7 +583,8 @@ final class KeyboardView: UIView, UIInputViewAudioFeedback {
         let toggle = UIButton(configuration: cfg, primaryAction: UIAction { [weak self] _ in self?.perform(.toggleScheme) })
         toggle.accessibilityLabel = logic.isZhuyinScheme ? "切換為雙拼" : "切換為注音（大千）"
         barStack.addArrangedSubview(toggle)
-        let marks = logic.chinese ? ["，", "。", "？", "！", "、", "「", "」", "：", "；", "……"]
+        let quotes = logic.pairsActive ? ["「」", "（）"] : ["「", "」"]
+        let marks = logic.chinese ? ["，", "。", "？", "！", "、"] + quotes + ["：", "；", "……"]
                                   : [",", ".", "?", "!", "'", "\"", ":", ";", "@"]
         for p in marks {
             var c = UIButton.Configuration.plain()

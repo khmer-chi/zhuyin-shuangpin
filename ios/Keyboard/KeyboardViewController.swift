@@ -31,6 +31,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
         super.viewWillAppear(animated)
         Prefs.keyboardDidAppear(fullAccess: hasFullAccess) // for the app's 開始使用 checklist
         KeyFeedback.reload()
+        logic.pairBrackets = Prefs.pairBrackets
+        logic.forgetPair()
         // the scheme may have been changed in the app
         let schemeChanged = ZspEngine.syncSchemeFromSettings()
         if schemeChanged { logic.reset() }
@@ -49,6 +51,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
 
     override func textDidChange(_ textInput: UITextInput?) {
         super.textDidChange(textInput)
+        logic.hostTextChanged()
         keyboard.refresh()
     }
 
@@ -74,6 +77,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardHost {
     var textBeforeCursor: String? { textDocumentProxy.documentContextBeforeInput }
     var textAfterCursor: String? { textDocumentProxy.documentContextAfterInput }
     var returnKeyType: UIReturnKeyType? { textDocumentProxy.returnKeyType }
+
+    var allowsPairs: Bool {
+        let p = textDocumentProxy
+        if p.isSecureTextEntry == true || p.keyboardType == .URL || p.keyboardType == .emailAddress { return false }
+        let plain: [UITextContentType] = [.URL, .emailAddress, .username, .password, .newPassword, .oneTimeCode]
+        return !plain.contains { $0 == p.textContentType }
+    }
 
     func moveCursor(by offset: Int) {
         textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)

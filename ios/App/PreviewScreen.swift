@@ -10,6 +10,9 @@ final class PreviewHost: ObservableObject, KeyboardHost {
     @Published var cursor = 0
     @Published var marked = ""
 
+    /// ◀ ▶ or 清除 (not the keyboard) moved the cursor
+    var onUserMove: (() -> Void)?
+
     var before: String { String(text.prefix(cursor)) }
     var after: String { String(text.dropFirst(cursor)) }
 
@@ -37,8 +40,13 @@ final class PreviewHost: ObservableObject, KeyboardHost {
         let n = max(0, min(units, all.count))
         cursor = String(decoding: all.prefix(n), as: UTF16.self).count
     }
+    func userMove(by offset: Int) {
+        moveCursor(by: offset)
+        onUserMove?()
+    }
     func clear() {
         text = ""; cursor = 0; marked = ""
+        onUserMove?()
     }
 }
 
@@ -65,12 +73,12 @@ struct PreviewScreen: View {
                         .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
                         .accessibilityIdentifier("preview-text")
                     HStack(spacing: 16) {
-                        Button { host.moveCursor(by: -(host.before.last.map { String($0).utf16.count } ?? 0)) } label: {
+                        Button { host.userMove(by: -(host.before.last.map { String($0).utf16.count } ?? 0)) } label: {
                             Image(systemName: "chevron.left")
                         }
                         .accessibilityLabel("游標左移")
                         .disabled(host.cursor == 0 || !host.marked.isEmpty)
-                        Button { host.moveCursor(by: host.after.first.map { String($0).utf16.count } ?? 0) } label: {
+                        Button { host.userMove(by: host.after.first.map { String($0).utf16.count } ?? 0) } label: {
                             Image(systemName: "chevron.right")
                         }
                         .accessibilityLabel("游標右移")
@@ -98,6 +106,7 @@ struct KeyboardRepresentable: UIViewRepresentable {
     func makeUIView(context: Context) -> KeyboardView {
         let logic = KeyboardLogic()
         logic.host = host
+        host.onUserMove = { [weak logic] in logic?.forgetPair() }
         let v = KeyboardView(logic: logic)
         v.showsGlobe = false
         v.onPreferredHeightChange = { h in DispatchQueue.main.async { height = h } }
@@ -120,6 +129,10 @@ struct KeyboardRepresentable: UIViewRepresentable {
             v.rebuild()
         }
         KeyFeedback.reload()
+        if let logic = context.coordinator.logic, logic.pairBrackets != Prefs.pairBrackets {
+            logic.pairBrackets = Prefs.pairBrackets // changed in 關於
+            v.refresh()
+        }
         let h = v.preferredHeight
         if abs(h - height) > 0.5 { DispatchQueue.main.async { height = h } }
     }

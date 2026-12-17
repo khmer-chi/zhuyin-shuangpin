@@ -18,6 +18,8 @@ protocol KeyboardHost: AnyObject {
     func moveCursor(by offset: Int)
     /// What the return key does in the field being typed in (搜尋, 傳送…).
     var returnKeyType: UIReturnKeyType? { get }
+    /// 成對括號 makes sense in this field (not in passwords, URLs, email addresses).
+    var allowsPairs: Bool { get }
 }
 
 extension KeyboardHost {
@@ -25,6 +27,7 @@ extension KeyboardHost {
     var textAfterCursor: String? { nil }
     func moveCursor(by offset: Int) {}
     var returnKeyType: UIReturnKeyType? { nil }
+    var allowsPairs: Bool { true }
 }
 
 enum KeyAction: Equatable {
@@ -43,6 +46,7 @@ enum KeyAction: Equatable {
     /// type this text (from the 📋 panel)
     case paste(String)
     /// a symbol key that types more than one character, or a punctuation from the bar
+    /// (「「」」 and 「（）」 there: the pair, see typeSymbol)
     case symbol(String)
     /// 雙拼 ↔ 注音（大千）
     case toggleScheme
@@ -79,6 +83,18 @@ final class KeyboardLogic {
     /// on 123 / #+=: a punctuation was typed, so space goes back to the letters (as on iOS)
     private var symbolTyped = false
 
+    /// 成對括號 (Prefs.pairBrackets, read again when the keyboard appears)
+    var pairBrackets = Prefs.pairBrackets
+    /// the pair just inserted, cursor still between: delete takes both
+    private var freshPair: (open: String, close: String)?
+    /// What follows the cursor by our own count, while the host's context may still lag behind
+    /// our moves (adjustTextPosition is asynchronous). nil: ask the host.
+    private var countedAfter: String?
+    private var countedAt: Double = 0
+    /// the host's context is trusted again this long after our last key
+    static let contextLag: Double = 0.5
+    var clock: () -> Double = { ProcessInfo.processInfo.systemUptime } // test hook
+
     /// Called after every key so the view can redraw (candidates, labels, mode).
     var onChange: (() -> Void)?
 
@@ -90,6 +106,12 @@ final class KeyboardLogic {
     func tap(_ action: KeyAction) {
         // a new clear replaces the one to undo; typing keeps it (see canUndoClear)
         if case .clear = action { cleared = nil }
+        if !contextMayLag { countedAfter = nil }
+        let fresh = freshPair
+        switch action {
+        case .layer, .shift: break
+        default: freshPair = nil
+        }
         switch action {
         case .char(let c):
             typeChar(c)
@@ -97,6 +119,8 @@ final class KeyboardLogic {
             if composer.isComposing {
                 composer.backspace()
                 refreshComposition()
+            } else if let fresh, deletePair(fresh) {
+                // both gone
             } else {
                 host?.deleteBackward()
             }
@@ -105,7 +129,12 @@ final class KeyboardLogic {
             if !composer.isComposing { host?.insert(" ") } else if composer.input(" ") { refreshComposition() } else { commit() }
             if layer != .letters && symbolTyped { layer = .letters }
         case .enter:
-            if composer.isComposing { commit() } else { host?.insert("\n") }
+            if composer.isComposing {
+                commit()
+            } else {
+                host?.insert("\n")
+                countedAfter = nil // it may have sent the text and emptied the field
+            }
         case .shift:
             shift.toggle()
         case .toggleLanguage:
@@ -124,8 +153,9 @@ final class KeyboardLogic {
             host?.insert(text)
         case .symbol(let text):
             if composer.isComposing { commit() }
-            host?.insert(text)
-            afterSymbol(text)
+            typeSymbol(text)
+            let open = String(text.prefix(1))
+            afterSymbol(Self.pairs[open] != nil ? open : text)
         case .toggleScheme:
             toggleScheme()
         case .candidate(let i):
@@ -137,7 +167,71 @@ final class KeyboardLogic {
                 refreshComposition()
             }
         }
+        if countedAfter != nil { countedAt = clock() }
         onChange?()
+    }
+
+    // MARK: 成對括號
+
+    static let pairs = ["「": "」", "『": "』", "（": "）", "《": "》"]
+    /// A pair goes in only before nothing, white space or one of these (not in front of words).
+    private static let pairBefore = Set("，。！？、；：」』）》】〉〕…—,.!?;:)]}")
+
+    /// The bar shows 「」 and （） as one key each, and brackets come in pairs.
+    var pairsActive: Bool { pairBrackets && chinese && host?.allowsPairs == true }
+
+    private var contextMayLag: Bool { clock() - countedAt < Self.contextLag }
+
+    /// Type a punctuation (nothing is being composed): an opening bracket brings its closing
+    /// one, a closing one already there is stepped past. "「」" (the bar's key) does either.
+    private func typeSymbol(_ text: String) {
+        guard let host, pairsActive else { host?.insert(text); return }
+        let after = countedAfter ?? host.textAfterCursor ?? ""
+        let open = String(text.prefix(1))
+        let close = Self.pairs[open]
+        let isPairKey = close.map { text == open + $0 } ?? false
+        if let next = after.first, isPairKey ? String(next) == close : Self.pairs.values.contains(text) && String(next) == text {
+            host.moveCursor(by: 1)
+            count(after: String(after.dropFirst()))
+        } else if let close, after.first.map({ $0.isWhitespace || Self.pairBefore.contains($0) }) ?? true {
+            host.insert(open + close)
+            host.moveCursor(by: -1)
+            freshPair = (open, close)
+            count(after: close + after)
+        } else {
+            host.insert(isPairKey ? open : text)
+        }
+    }
+
+    private func count(after: String) {
+        countedAfter = after
+        countedAt = clock()
+    }
+
+    /// Delete right after inserting a pair. False if the cursor isn't between the two any more.
+    private func deletePair(_ pair: (open: String, close: String)) -> Bool {
+        guard let host else { return false }
+        if countedAfter == nil {
+            guard host.textBeforeCursor?.hasSuffix(pair.open) == true,
+                  host.textAfterCursor?.hasPrefix(pair.close) == true else { return false }
+        }
+        let after = countedAfter ?? host.textAfterCursor ?? ""
+        host.moveCursor(by: 1)
+        host.deleteBackward()
+        host.deleteBackward()
+        count(after: String(after.dropFirst()))
+        return true
+    }
+
+    /// The cursor was moved, or another field is being typed in.
+    func forgetPair() {
+        freshPair = nil
+        countedAfter = nil
+    }
+
+    /// The host says its text or cursor changed: our own keys do that too, but soon after them.
+    func hostTextChanged() {
+        if !contextMayLag { forgetPair() }
     }
 
     /// On 123 / #+=, after a punctuation: Chinese punctuation goes straight back to the letters
@@ -205,7 +299,7 @@ final class KeyboardLogic {
             host?.insert(shift ? c.uppercased() : String(c))
             shift = false
         } else if chinese, let p = Self.fullWidth[c] {
-            host?.insert(p)
+            typeSymbol(p)
             afterSymbol(p)
         } else {
             host?.insert(String(c))
@@ -216,6 +310,7 @@ final class KeyboardLogic {
     private func clear(after: Bool) {
         guard !composer.isComposing, let host,
               let text = after ? host.textAfterCursor : host.textBeforeCursor, !text.isEmpty else { return }
+        countedAfter = nil
         if after { host.moveCursor(by: text.utf16.count) }
         for _ in text { host.deleteBackward() }
         cleared = text
@@ -232,23 +327,28 @@ final class KeyboardLogic {
     }
 
     /// What was typed since the clear, if the text is still what the clear left plus that
-    /// (else putting the cleared text back could land in the wrong place).
-    private var typedSinceClear: String? {
+    /// (else putting the cleared text back could land in the wrong place). `closing`: the
+    /// closing brackets that 成對括號 put after the cursor since.
+    private var typedSinceClear: (typed: String, closing: String)? {
         guard cleared != nil, !composer.isComposing, let host else { return nil }
         let before = host.textBeforeCursor ?? "", after = host.textAfterCursor ?? ""
-        guard after == clearedAnchorAfter, before.hasPrefix(clearedAnchorBefore) else { return nil }
-        return String(before.dropFirst(clearedAnchorBefore.count))
+        guard after.hasSuffix(clearedAnchorAfter), before.hasPrefix(clearedAnchorBefore) else { return nil }
+        let closing = String(after.dropLast(clearedAnchorAfter.count))
+        guard closing.isEmpty || pairBrackets && closing.allSatisfy({ Self.pairs.values.contains(String($0)) }) else { return nil }
+        return (String(before.dropFirst(clearedAnchorBefore.count)), closing)
     }
 
     /// 「已清除 N 字・復原」 can be offered: within the time, and the text allows it.
     var canUndoClear: Bool { typedSinceClear != nil }
 
     private func undoClear() {
-        guard let text = cleared, let typed = typedSinceClear, let host else { cleared = nil; return }
+        guard let text = cleared, let (typed, closing) = typedSinceClear, let host else { cleared = nil; return }
+        countedAfter = nil
         if clearedAfter {
             // text from after the cursor goes back with the cursor in front of it
+            if !closing.isEmpty { host.moveCursor(by: closing.utf16.count) }
             host.insert(text)
-            host.moveCursor(by: -text.utf16.count)
+            host.moveCursor(by: -(text + closing).utf16.count)
         } else {
             // text from before the cursor goes back in front of what was typed since
             host.moveCursor(by: -typed.utf16.count)
