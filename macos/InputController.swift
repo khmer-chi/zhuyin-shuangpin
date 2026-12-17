@@ -9,6 +9,8 @@ private let fullWidth: [Character: String] = [
     "[": "「", "]": "」", "{": "『", "}": "』", "\\": "、", "<": "《", ">": "》", "~": "～",
     "/": "、",
 ]
+/// 成對括號: the opening brackets that bring their closing one.
+private let bracketPairs = ["「": "」", "『": "』", "（": "）", "《": "》"]
 /// The keys a scheme may use as a second key (for the "可接的鍵" hint).
 private let secondKeyCandidates = "abcdefghijklmnopqrstuvwxyz;,./0123456789-"
 /// A whole-sentence candidate longer than this is cut, with "…".
@@ -41,6 +43,11 @@ enum MacSettings {
     static var fullWidthPunctuation: Bool {
         get { d.object(forKey: "fullWidthPunctuation") as? Bool ?? true }
         set { d.set(newValue, forKey: "fullWidthPunctuation") }
+    }
+    /// An opening bracket brings its closing one, with the cursor between them (on by default).
+    static var pairBrackets: Bool {
+        get { d.object(forKey: "pairBrackets") as? Bool ?? true }
+        set { d.set(newValue, forKey: "pairBrackets") }
     }
     /// The welcome window (with the key map) was shown once.
     static var welcomed: Bool {
@@ -176,6 +183,20 @@ class ZSPInputController: IMKInputController {
     /// full-width quotes: the next " / ' closes
     private var doubleOpen = false
     private var singleOpen = false
+    /// 成對括號: closing brackets still to come, innermost last, and how many characters were typed
+    /// inside each. An input method can't move the app's cursor, so they wait as marked text after
+    /// it (after the composition, if any): `insert` and `update` put them back every time.
+    /// `inside` is nil when only the app knows (after ⌘V or ⌥⌫).
+    private var closers: [(open: String, text: String, inside: Int?)] = []
+    /// The waiting closers are in the app's marked text now (not for a moment after Delete) …
+    private var closersMarked = false
+    /// … and the app says it has marked text, so it can be asked whether it still does.
+    private var markReported = false
+    private var remarkWork: DispatchWorkItem?
+    /// ⌘V was let through: until then (or the cursor moves from `pasteAt`) nothing is marked, or
+    /// a paste that comes late would replace it.
+    private var pasteDeadline: Date?
+    private var pasteAt: NSRange?
 
     deinit { zsp_session_free(session) }
 
@@ -194,6 +215,8 @@ class ZSPInputController: IMKInputController {
 
         if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) {
             shiftTap = false
+            dropClosersIfGone(client)
+            if !closers.isEmpty { finish(client) }  // before the app moves its cursor
             return false
         }
         if event.type == .flagsChanged {
@@ -218,16 +241,17 @@ class ZSPInputController: IMKInputController {
         }
         guard event.type == .keyDown else { return false }
         shiftTap = false
+        dropClosersIfGone(client)
 
         // Caps Lock works as macOS's own: the key goes to the app, so letters come out in capitals.
         if flags.contains(.capsLock) {
             if composing { commit(client) }
-            return false
+            return passKey(event, client)
         }
 
         if englishMode {
             ModeBadge.shared.follow(client)
-            return false
+            return passKey(event, client)
         }
 
         // Option + digit while composing: forget the learned candidate at that position.
@@ -249,25 +273,25 @@ class ZSPInputController: IMKInputController {
 
         if flags.contains(.command) || flags.contains(.control) || flags.contains(.option) {
             if composing { commit(client) }
-            return false
+            return passKey(event, client)
         }
 
         switch event.keyCode {
         case 51:  // delete
-            guard composing else { return false }
+            guard composing else { return passKey(event, client) }
             zsp_session_backspace(session)
             focusMoved = false
             update(client)
             return true
         case 53:  // escape: close the candidate window, else cancel
-            guard composing else { return false }
+            guard composing else { return passKey(event, client) }
             if expanded { collapse(); return true }
             zsp_session_cancel(session)
             focusMoved = false
             update(client)
             return true
         case 36, 76:  // return commits the Chinese text (or the highlighted candidate); Shift+Return sends the typed letters
-            guard composing else { return false }
+            guard composing else { return passKey(event, client) }
             if flags.contains(.shift) {
                 insert(take(zsp_session_commit_raw(session)) ?? "", client)
             } else if expanded {
@@ -277,7 +301,7 @@ class ZSPInputController: IMKInputController {
             }
             return true
         case 49:  // space: pick in the open window; after ← → open it; else commit the best conversion
-            guard composing else { return false }
+            guard composing else { return passKey(event, client) }
             if expanded {
                 select(highlighted(), client)
             } else if focusMoved, !candidates.isEmpty {
@@ -289,7 +313,7 @@ class ZSPInputController: IMKInputController {
             }
             return true
         case 123, 124:  // ← →: the focused word (window closed) or the highlighted candidate (open)
-            guard composing else { return false }
+            guard composing else { return passKey(event, client) }
             if expanded {
                 candidatesWindow.interpretKeyEvents([event])
             } else {
@@ -297,7 +321,7 @@ class ZSPInputController: IMKInputController {
             }
             return true
         case 125:  // ↓: open the candidate window; in it, the next page
-            guard composing else { return false }
+            guard composing else { return passKey(event, client) }
             if !expanded {
                 if candidates.isEmpty { NSSound.beep() } else { expand() }
             } else if (page + 1) * pageSize < allCandidates.count {
@@ -308,7 +332,7 @@ class ZSPInputController: IMKInputController {
             }
             return true
         case 126:  // ↑: in the window, the previous page, or close it on the first
-            guard composing else { return false }
+            guard composing else { return passKey(event, client) }
             if expanded {
                 if page > 0 { showPage(page - 1); selectFirst() } else { collapse() }
             } else {
@@ -316,7 +340,7 @@ class ZSPInputController: IMKInputController {
             }
             return true
         case 116, 121:  // page up / down
-            guard composing else { return false }
+            guard composing else { return passKey(event, client) }
             let next = page + (event.keyCode == 121 ? 1 : -1)
             if next >= 0, next * pageSize < allCandidates.count {
                 showPage(next)
@@ -326,7 +350,7 @@ class ZSPInputController: IMKInputController {
             }
             return true
         case 48:  // Tab / Shift+Tab: same as ← → with the window closed
-            guard composing else { return false }
+            guard composing else { return passKey(event, client) }
             moveFocus(flags.contains(.shift) ? -1 : 1, client)
             return true
         default:
@@ -334,7 +358,7 @@ class ZSPInputController: IMKInputController {
         }
 
         guard let chars = event.characters, chars.unicodeScalars.count == 1,
-              let scalar = chars.unicodeScalars.first else { return composing }
+              let scalar = chars.unicodeScalars.first else { return composing || passKey(event, client) }
         let c = Character(scalar)
 
         // Digits while composing: Shift + digit = tone, plain digit = pick a candidate (the other
@@ -349,7 +373,7 @@ class ZSPInputController: IMKInputController {
                 } else if toneDigits {
                     // not a tone here (e.g. one was typed already): send the sentence, then the digit
                     commit(client)
-                    return false
+                    return passKey(event, client)
                 } else {
                     NSSound.beep()
                 }
@@ -374,6 +398,7 @@ class ZSPInputController: IMKInputController {
             insert(full ? (c == "<" ? "，" : "。") : (c == "<" ? "," : "."), client)
             return true
         }
+        if full, MacSettings.pairBrackets, pairPunctuation(c, client) { return true }
         if full, let p = punctuation(c) {
             if composing { commit(client) }
             insert(p, client)
@@ -381,7 +406,7 @@ class ZSPInputController: IMKInputController {
         }
         if flags.contains(.shift) || c.isUppercase {
             if composing { commit(client) }
-            return false
+            return passKey(event, client)
         }
         // a letter the scheme can't take here (a second key that makes no syllable): say which can
         if composing, c.isASCII, c.isLetter {
@@ -391,7 +416,7 @@ class ZSPInputController: IMKInputController {
         }
         // any other key: send the sentence, then let the key through (like the system's Zhuyin)
         if composing { commit(client) }
-        return false
+        return passKey(event, client)
     }
 
     /// Full-width punctuation for `c` (quotes alternate between opening and closing).
@@ -406,6 +431,200 @@ class ZSPInputController: IMKInputController {
         default:
             return fullWidth[c]
         }
+    }
+
+    // MARK: 成對括號
+
+    /// Brackets and quotes with 成對括號 on; false = not one of them, or nothing to pair or close.
+    private func pairPunctuation(_ c: Character, _ client: IMKTextInput) -> Bool {
+        var p = fullWidth[c] ?? ""
+        if c == "\"" || c == "'" {
+            let (open, close, unpaired) = c == "\"" ? ("「", "」", doubleOpen) : ("『", "』", singleOpen)
+            // an opening quote that got no pair (text after the cursor) is closed the old way
+            p = unpaired || closers.contains { $0.text == close } ? close : open
+        }
+        if let i = closers.lastIndex(where: { $0.text == p }) {
+            if composing { commit(client) }
+            close(from: i, client)  // 」 inside 「『 closes both
+            return true
+        }
+        guard let closer = bracketPairs[p], roomForPair(client) else { return false }
+        if composing { commit(client) }
+        insert(p, client)
+        closers.append((p, closer, 0))
+        markClosers(client)
+        return true
+    }
+
+    /// Nothing, a space, a line end or closing punctuation follows the cursor (or the app can't tell).
+    private func roomForPair(_ client: IMKTextInput) -> Bool {
+        guard closers.isEmpty else { return true }
+        // asked before anything is committed: some apps apply that only after the key
+        let marked = client.markedRange(), selected = client.selectedRange()
+        let at = marked.location != NSNotFound && marked.length > 0 ? marked : selected
+        guard at.location != NSNotFound, at.length != NSNotFound,
+              let next = client.attributedSubstring(from: NSRange(location: at.location + at.length, length: 1))?
+                .string.unicodeScalars.first else { return true }
+        if next.properties.isWhitespace { return true }
+        switch next.properties.generalCategory {
+        case .closePunctuation, .finalPunctuation, .otherPunctuation, .control: return true
+        default: return false
+        }
+    }
+
+    /// Type the waiting closers from the innermost out to `i`; the cursor is then after them.
+    private func close(from i: Int, _ client: IMKTextInput) {
+        let done = closers[i...]
+        closers.removeSubrange(i...)
+        addInside(done.reduce(0) { sum, c in sum.flatMap { n in c.inside.map { n + $0 } } })
+        insert(done.reversed().map(\.text).joined(), client)
+    }
+
+    /// The innermost pair got `n` more characters (nil: unknown).
+    private func addInside(_ n: Int?) {
+        guard let top = closers.indices.last else { return }
+        closers[top].inside = closers[top].inside.flatMap { old in n.map { old + $0 } }
+    }
+
+    /// Nothing is left between the innermost opening bracket and the cursor.
+    private func insideIsEmpty(_ client: IMKTextInput) -> Bool {
+        guard let top = closers.last else { return false }
+        if let n = top.inside { return n == 0 }
+        guard pasteDeadline == nil, let before = textBeforeCursor(client) else { return false }
+        return before == top.open || before.isEmpty
+    }
+
+    /// The character before the cursor ("" at the start of the text), nil if the app can't tell.
+    private func textBeforeCursor(_ client: IMKTextInput) -> String? {
+        let at = client.selectedRange().location
+        guard at != NSNotFound else { return nil }
+        return at == 0 ? "" : client.attributedSubstring(from: NSRange(location: at - 1, length: 1))?.string
+    }
+
+    /// End everything: the composition and all waiting closers become ordinary text.
+    private func finish(_ client: IMKTextInput) {
+        let text = composing ? take(zsp_session_commit(session)) ?? "" : ""
+        let tail = closers.reversed().map(\.text).joined()
+        closers = []
+        insert(text + tail, client)
+    }
+
+    /// A key that isn't for the composition (there is none now): the app's, unless closers wait.
+    private func passKey(_ event: NSEvent, _ client: IMKTextInput) -> Bool {
+        guard !closers.isEmpty else { return false }
+        let flags = event.modifierFlags
+        if flags.contains(.command), !flags.contains(.control), event.charactersIgnoringModifiers?.lowercased() == "v" {
+            // ⌘V (⇧⌘V, ⌥⇧⌘V): goes inside the pair
+            clearMark(client)
+            // the cursor tells when it arrived, unless something else is still moving it
+            let at = client.selectedRange()
+            pasteAt = pasteDeadline != nil || at.location == NSNotFound || closers.last?.inside != 0 ? nil : at
+            pasteDeadline = Date().addingTimeInterval(0.25)
+            addInside(nil)
+            remarkLater(client)
+            return false
+        }
+        if event.keyCode == 51, flags.contains(.option), !flags.contains(.command), !flags.contains(.control) {
+            // ⌥⌫: a word, sometimes with the opening bracket (「， goes at once)
+            var starts: [Int] = []
+            if pasteDeadline == nil, var start = Optional(client.selectedRange().location), start != NSNotFound {
+                for c in closers.reversed() {
+                    guard let n = c.inside else { break }
+                    start -= n
+                    starts.append(start)
+                }
+            }
+            if insideIsEmpty(client) { closers.removeLast(); starts = Array(starts.dropFirst()) }
+            addInside(nil)
+            clearMark(client)
+            remarkLater(client, starts: starts)
+            return false
+        }
+        if flags.contains(.command) || flags.contains(.control) || flags.contains(.option) {
+            finish(client)
+            return false
+        }
+        switch event.keyCode {
+        case 51:  // delete: the app deletes what is before the cursor; with nothing typed inside, the pair goes
+            if insideIsEmpty(client) { closers.removeLast() }
+            addInside(-1)
+            pasteAt = nil
+            clearMark(client)
+            remarkLater(client)
+            return false
+        case 53:  // escape: only the opening bracket was wanted
+            closers = []
+            clearMark(client)
+            return true
+        case 124 where !flags.contains(.shift):  // →: past the next closer
+            close(from: closers.count - 1, client)
+            return true
+        default:
+            // typed characters go inside the pair; the app would put them over the marked closers
+            if let chars = event.characters, !chars.isEmpty, chars.unicodeScalars.allSatisfy({
+                $0.properties.generalCategory != .control && !(0xF700...0xF8FF).contains($0.value)
+            }) {
+                insert(chars, client)
+                return true
+            }
+            finish(client)
+            return false
+        }
+    }
+
+    private func markClosers(_ client: IMKTextInput) {
+        guard pasteDeadline == nil else { return }
+        let tail = NSAttributedString(string: closers.reversed().map(\.text).joined(),
+                                      attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue])
+        client.setMarkedText(tail, selectionRange: NSRange(location: 0, length: 0), replacementRange: noRange)
+        closersWereMarked(client)
+    }
+
+    private func closersWereMarked(_ client: IMKTextInput) {
+        closersMarked = true
+        markReported = hasMark(client)
+    }
+
+    private func hasMark(_ client: IMKTextInput) -> Bool {
+        let r = client.markedRange()
+        return r.location != NSNotFound && r.length > 0
+    }
+
+    private func clearMark(_ client: IMKTextInput) {
+        guard closersMarked else { return }
+        closersMarked = false
+        client.setMarkedText("", selectionRange: NSRange(location: 0, length: 0), replacementRange: noRange)
+    }
+
+    /// Show the closers again once the app has handled the Delete or ⌘V it was just given. A key
+    /// typed before that needs no mark: it inserts at the cursor and marks them itself.
+    /// `starts`: where the inside of each pair began before ⌥⌫, innermost first.
+    private func remarkLater(_ client: IMKTextInput, starts: [Int] = []) {
+        remarkWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if let deadline = pasteDeadline {
+                let arrived = pasteAt.map { $0 != client.selectedRange() } ?? false
+                if !closers.isEmpty, !arrived, Date() < deadline { return remarkLater(client) }
+                pasteDeadline = nil
+                pasteAt = nil
+            }
+            guard !closers.isEmpty, !closersMarked, !composing else { return }
+            for start in starts {  // the cursor is before it now: that opening bracket was deleted too
+                guard let top = closers.last, let before = textBeforeCursor(client), before != top.open,
+                      client.selectedRange().location < start else { break }
+                closers.removeLast()
+                addInside(nil)
+            }
+            if !closers.isEmpty { markClosers(client) }
+        }
+        remarkWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03, execute: work)
+    }
+
+    /// The app ended the marked text by itself (kept it as text, or cleared the field): nothing to add.
+    private func dropClosersIfGone(_ client: IMKTextInput) {
+        if !closers.isEmpty, closersMarked, markReported, !hasMark(client) { closers = [] }
     }
 
     private func setEnglish(_ on: Bool, _ client: IMKTextInput) {
@@ -465,7 +684,13 @@ class ZSPInputController: IMKInputController {
             // after ← →, the cursor (and the candidate window) sits at the focused word
             if focusMoved { caret = Int(start + len) }
         }
+        closersMarked = false
+        if !closers.isEmpty, pasteDeadline == nil {
+            marked.append(NSAttributedString(string: closers.reversed().map(\.text).joined(),
+                                             attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue]))
+        }
         client.setMarkedText(marked, selectionRange: NSRange(location: caret, length: 0), replacementRange: noRange)
+        if !closers.isEmpty, pasteDeadline == nil { closersWereMarked(client) }
         let limit = UInt32(pageSize * 10)
         allCandidates = text.isEmpty ? [] : (take(zsp_session_candidates(session, limit)) ?? "")
             .split(separator: "\n", omittingEmptySubsequences: false).map(String.init).filter { !$0.isEmpty }
@@ -539,6 +764,12 @@ class ZSPInputController: IMKInputController {
         focusMoved = false
         expanded = false
         client.insertText(text, replacementRange: noRange)
+        closersMarked = false
+        if !closers.isEmpty {
+            addInside(text.count)
+            pasteAt = nil
+            markClosers(client)
+        }
         candidates = []
         shown = []
         allCandidates = []
@@ -595,6 +826,7 @@ class ZSPInputController: IMKInputController {
         menu.addItem(item("組字區顯示注音", #selector(toggleInlineZhuyin(_:)), on: MacSettings.zhuyinInline))
         menu.addItem(item("標點：全形", #selector(pickFullWidth(_:)), on: MacSettings.fullWidthPunctuation))
         menu.addItem(item("標點：半形", #selector(pickHalfWidth(_:)), on: !MacSettings.fullWidthPunctuation))
+        menu.addItem(item("成對括號", #selector(togglePairBrackets(_:)), on: MacSettings.pairBrackets))
         menu.addItem(.separator())
         menu.addItem(item("學過的詞…", #selector(openLearnedWords(_:))))
         menu.addItem(item(SyncController.shared.needsLogin ? "同步…（需要重新登入）" : "同步…", #selector(openSync(_:))))
@@ -613,7 +845,9 @@ class ZSPInputController: IMKInputController {
     }
 
     private func commitIfComposing() {
-        if composing, let client = self.client() { commit(client) }
+        guard let client = self.client() else { return }
+        dropClosersIfGone(client)
+        if composing || !closers.isEmpty { finish(client) }
     }
 
     @objc func pickScheme(_ sender: Any?) {
@@ -649,7 +883,15 @@ class ZSPInputController: IMKInputController {
 
     @objc func pickFullWidth(_ sender: Any?) { MacSettings.fullWidthPunctuation = true }
 
-    @objc func pickHalfWidth(_ sender: Any?) { MacSettings.fullWidthPunctuation = false }
+    @objc func pickHalfWidth(_ sender: Any?) {
+        if !closers.isEmpty { commitIfComposing() }
+        MacSettings.fullWidthPunctuation = false
+    }
+
+    @objc func togglePairBrackets(_ sender: Any?) {
+        if !closers.isEmpty { commitIfComposing() }
+        MacSettings.pairBrackets.toggle()
+    }
 
     @objc func openSync(_ sender: Any?) {
         commitIfComposing()
@@ -694,8 +936,9 @@ class ZSPInputController: IMKInputController {
     }
 
     override func commitComposition(_ sender: Any!) {
-        guard composing, let client = sender as? IMKTextInput else { return }
-        commit(client)
+        guard let client = sender as? IMKTextInput else { return }
+        dropClosersIfGone(client)
+        if composing || !closers.isEmpty { finish(client) }
     }
 
     override func deactivateServer(_ sender: Any!) {

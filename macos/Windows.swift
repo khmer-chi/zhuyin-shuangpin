@@ -112,6 +112,7 @@ final class KeymapController: NSObject, NSWindowDelegate {
             views.append(text("每個字打兩鍵：第一鍵是聲母，第二鍵是韻母。打完一句按空白或 Enter 送出；數字 1–9 選字。"
                 + "\n← → 或 Tab 移到句子裡的其他詞，↓ 或空白展開那個詞的候選；⌥＋數字忘記選錯學到的詞。"
                 + (MacSettings.shiftToggles ? "\n單按一下 Shift 切換中／英文（英文時游標下方會顯示「英」）。" : "")
+                + (MacSettings.pairBrackets && MacSettings.fullWidthPunctuation ? "\n打「會自動補上」，游標停在中間；再按一次」就跳出去。" : "")
                 + "\n這張鍵位圖之後可以從選單列的 ㄓ 選單 →「鍵位圖…」再打開。"))
         }
         guard let map else {
